@@ -87,6 +87,8 @@
 
 ## 함정 (모르면 시간을 잃는 것들)
 
+- frontend runtime은 `services/frontend/Dockerfile`의 `nginx:1.30.7-alpine`이다. CVE-2026-123007 수정 이전 버전으로 되돌리지 않는다.
+
 **기동·환경**
 - **`test.yml up -d` 직후 곧바로 전수를 돌리면 Mongo 셀 11개가 조용히 skip 된다 — 요약줄은 초록이다.** 복제셋이 writable PRIMARY가 될 때까지 기다린다.
 - **오래된 `application` 이미지는 죽지 않는다. 조용히 *인증 없는 제품*으로 뜬다.** auth 이전 이미지는 `argon2` import 자체가 없어 healthy를 보고하는데 `/auth/login` 이 404이고 `GET /projects` 가 세션 없이 200이다. **규칙: 스택을 올린 뒤 `curl :8520/projects` 가 401인지 먼저 본다.** 트리 마운트는 코드만 덮고 파이썬 패키지는 이미지 것이다.
@@ -171,6 +173,8 @@
 - **세션 쿠키를 httpx jar의 자동 왕복에 맡기면 안 된다**(`Secure` 라 plain http에서 조용히 안 실린다). 명시 `Cookie` 헤더 또는 `client.cookies.set(...)` — **헤더 전용으로 조이지 말 것**(정상 구현을 깨는 과잉 교정).
 
 ## 열린 것 — 부채 · 결정 대기
+
+- frontend 빌드의 npm audit 보고 13건(중간 3·높음 8·치명적 2)은 개별 영향 분석이 필요하다. 근거: [2026-11-19 work log](docs/daily_logs/2026-11-19/work_log.md).
 
 - **정본 기억 수동 수정 잔여**: `PUT /memory/{id}` 는 보관 프로젝트를 409 로 막지만 sibling 승격 경로(`POST /analysis/candidates/{id}/promote`, `routers/analysis.py:302`)에는 보관 가드가 없다 — 일관성을 원하면 그 경로에 같은 가드를 여는 소결정이 필요하다. 되돌리기·폐기·수동 신규 생성·근거 인용문 본문 표시는 [`canonical-memory-manual-edit-decisions.md`](docs/plans/canonical-memory-manual-edit-decisions.md) "승인 전 보류"가 정본이다.
 - **그룹 승인 진행 표시**: 경과 시간은 실제 처리 진행률이 아니다. 서버 진행 계약 없이 완료 건수를 추정하지 말 것. 개별 confirm 후 과거 패스의 failed 표시와 현재 후보 상태를 구분하는 후속 UX는 남아 있다. 근거는 [`2026-10-05 work_log.md`](docs/daily_logs/2026-10-05/work_log.md).
