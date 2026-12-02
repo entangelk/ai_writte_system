@@ -170,6 +170,12 @@ class FallbackProvider:
         chain = self._model_chain(request)
         rotated = self._rotated_slots()
         last_error: ProviderError | None = None
+        # 빈 본문(오너 2026-12-02): 상류가 불안정할 때 gemma 가 출력 0토큰이나 닫히지
+        # 않은 사고 블록만(→ client 가 빈 문자열로 바꾼다) 돌려주고 "성공"으로 끝나는
+        # 것이 배포에서 관측됐다. 모든 소비자가 빈 본문을 거부하므로 이는 사실상
+        # 실패다 — **다음 모델로** 넘어간다(키를 바꿔도 같은 모델의 상태 문제라서다).
+        # 전 모델이 비면 마지막 빈 결과를 그대로 돌려준다(분류는 앱이 한다 — 종전 계약).
+        last_empty: GenerationResult | None = None
         try:
             # 체인 전체가 공유하는 예산. 시도당 타임아웃(LLAMA_TIMEOUT_SECONDS)을 그대로
             # 총액으로 쓴다 — N개 조합이 최악 지연을 N배로 불리는 것을 막는다. 앱의
@@ -181,9 +187,20 @@ class FallbackProvider:
                         if not self._limiter.try_acquire(slot, model=model):
                             continue
                         try:
-                            return await provider.generate(
+                            result = await provider.generate(
                                 replace(request, model=model)
                             )
+                            if result.content.strip():
+                                return result
+                            last_empty = result
+                            log.warning(
+                                "llm fallback attempt returned empty content: "
+                                "key_index=%d model=%s finish_reason=%s",
+                                slot,
+                                model,
+                                result.finish_reason,
+                            )
+                            break  # 다음 모델로
                         except ProviderError as exc:
                             last_error = exc
                             # 키 인덱스만 남긴다 — 키 값은 이 클래스가 모른다(위).
@@ -215,11 +232,17 @@ class FallbackProvider:
                                 # 결과다. 남은 조합에 왕복 비용을 쓰지 않는다.
                                 raise
         except TimeoutError as exc:
+            if last_empty is not None:
+                # 빈 결과 뒤 다음 모델을 기다리다 예산이 끝났다 — 진단은 "빈 응답"이 더
+                # 정확하다(앱이 빈 본문으로 분류한다).
+                return last_empty
             raise ProviderError(
                 code=ProviderErrorCode.TIMEOUT,
                 message="fallback chain exceeded the total time budget",
                 retryable=True,
             ) from exc
+        if last_empty is not None:
+            return last_empty
         if last_error is not None:
             # 시도는 했으나 전부 실패 — 마지막 오류를 그대로 돌려 보내 진단을 보존한다.
             raise last_error

@@ -130,6 +130,50 @@ class FallbackProviderTests(unittest.IsolatedAsyncioTestCase):
             ["a:m1", "b:m1", "c:m1", "a:m2", "b:m2", "c:m2"],
         )
 
+    async def test_empty_content_moves_to_the_next_model(self):
+        # 오너 2026-12-02: 불안정한 gemma 가 출력 0토큰·닫히지 않은 사고 블록(→ 빈
+        # 문자열)을 "성공"으로 돌려준 것이 배포에서 관측됐다. Under-strict: 빈 본문을
+        # 그대로 돌려주면 이 셀이 재실패한다. 같은 모델의 다른 키는 건너뛴다(모델 상태
+        # 문제라서다) — a:m1 다음은 b:m1 이 아니라 a:m2 다.
+        attempts: list[str] = []
+        empty = GenerationResult(
+            model="m1", content="  ", finish_reason="stop",
+            usage=TokenUsage(prompt_tokens=1, completion_tokens=0))
+        providers = [
+            RecordingProvider("a", [empty, _result()], attempts),
+            RecordingProvider("b", [_result()], attempts),
+        ]
+        fallback = self._fallback(providers, ["m1", "m2"])
+
+        result = await fallback.generate(_request())
+
+        self.assertEqual(result.content, "ok")
+        self.assertEqual(attempts, ["a:m1", "a:m2"])
+
+    async def test_a_non_empty_answer_is_returned_without_further_attempts(self):
+        # over-strict: 정상 답에는 추가 시도가 없다(빈 본문 처리의 과잉 적용 방지).
+        attempts: list[str] = []
+        providers = [RecordingProvider("a", [_result()], attempts)]
+        fallback = self._fallback(providers, ["m1", "m2"])
+
+        result = await fallback.generate(_request())
+
+        self.assertEqual(result.content, "ok")
+        self.assertEqual(attempts, ["a:m1"])
+
+    async def test_when_every_model_is_empty_the_last_empty_result_is_returned(self):
+        # 분류는 앱 몫이라는 종전 계약 — 게이트웨이는 오류를 지어내지 않는다.
+        empty = GenerationResult(
+            model="m2", content="", finish_reason="length",
+            usage=TokenUsage(prompt_tokens=1, completion_tokens=0))
+        providers = [FakeLLMProvider([empty, empty])]
+        fallback = self._fallback(providers, ["m1", "m2"])
+
+        result = await fallback.generate(_request())
+
+        self.assertEqual(result.content, "")
+        self.assertEqual(len(providers[0].requests), 2)
+
     async def test_starting_key_rotates_round_robin_across_requests(self):
         # 라운드로빈 배분(오너 정정 2026-08-22): 요청마다 시작 키가 0→1→2로 순환해
         # 어느 키로도 집중되지 않는다. under-strict: 시작 키를 고정하면 재실패한다.
