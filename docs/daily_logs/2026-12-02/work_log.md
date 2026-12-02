@@ -174,3 +174,10 @@
 
 - 백엔드 전수(test-mongo ON): **3164 passed / 1 skipped / 4426 subtests · EXIT=0**(코드 커밋 위, 399초; +3 passed · +5 subtests = 새 셀의 subtest).
 - 다음: 오너가 push → 앱·생성 워커·게이트웨이 재배포 → `.env` 에 체인 + `LLAMA_NO_THINKING_MODELS` 적용. **목록에 넣을 모델은 하나씩 실제 호출로 `reasoning_effort: "none"` 수용을 확인한 뒤** 넣는다(오늘 확인된 것은 hydrogen 하나 — 3.8 Flash 는 503 이라 미확인).
+
+## 배포 2차 — 체인 적용(Hydrogen 제외, 오너 결정)
+- 오너가 push(`771b280`)했고 *"하이드로젠 빼고 다시"*, *"실서버는 걱정하지 말고 테스트해도 돼"* 로 맡겼다. 배포 호스트에서 `git pull` → `app`·`gateway` 이미지 재빌드 → `application`·`admin`·`worker`·`generation_worker`·`withdrawal_worker`·`gateway` 재생성(오늘 코드 전부 반영 — 글 수정 비동기·빈 본문 폴백·content 부재=빈 답·no-thinking 목록).
+- 모델별 `reasoning_effort: "none"` 수용 실측(직접 호출, 출력 256): 3.6 Flash **수용**(30초) · 3.1 Flash Lite **수용**(2.8초) · 3.5 Flash Lite **400 거부** · gemma **400 거부**("Thinking budget is not supported") · 3.8 Flash 는 키 4개 모두 503 이라 **미확인**.
+- 적용 값(백업 `.env.bak-20261202-chain2`): `LLAMA_MODELS=gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemma-4-31b-it` · `LLAMA_DEFAULT_MODEL=gemini-3.8-flash` · `LLAMA_NO_THINKING_MODELS=gemini-3.6-flash,gemini-3.1-flash-lite`(확인된 둘만 — 미확인 3.8 은 넣지 않는다: 거부 400 은 즉시 실패, 넣지 않으면 최악이 빈 답 → 다음 모델).
+- 게이트웨이 경유 확인(수정 지시 프롬프트, 출력 1024, thinking=False): 2회 모두 성공했으나 **141초·185초** — 3.8 Flash 즉시 503 ×4 → 3.6 Flash 가 답했다(느림). 같은 요청을 3.1 Lite 우선으로 보내면 38초(몇 분 전 2.8초). 구글 쪽 부하 시간대로 보인다.
+- 남은 위험: 동기 경로(이어쓰기 short·Gate·채택·분석 실행 등)는 이 지연이면 여전히 프록시 100초에 걸릴 수 있다. 글 수정은 비동기라 영향 없음.
