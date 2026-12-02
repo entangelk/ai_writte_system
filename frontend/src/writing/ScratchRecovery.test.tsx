@@ -52,6 +52,29 @@ const listBody = (
 });
 
 describe("ScratchRecovery", () => {
+  it("shows a saved revision beside its original and applies it to that passage", async () => {
+    // 현재 글 수정(2026-12-02). Under-strict: 백그라운드로 끝난 수정안도 원문과 나란히
+    // 보이고 그 구간에 적용된다. Over-strict: 이어쓰기 항목은 비교 표시를 받지 않는다.
+    const list = listBody([
+      { id: "rev", text: "고친 문장." },
+      { id: "append", text: "이어 붙일 본문", intent: "append_current" },
+    ]);
+    Object.assign(list.body.items[0], {
+      task_type: "revise_text", output_type: "replacement",
+      target_text: "원래 문장.", target_start: 30,
+    });
+    mockFetch(list);
+    const onApplyRevision = vi.fn().mockReturnValue(null);
+    render(<ScratchRecovery projectId="p1" draftId="d1" onApplyRevision={onApplyRevision} />);
+
+    expect(await screen.findByText(/\[수정안\]/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "본문에 적용" })).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "원문" })).toHaveTextContent("원래 문장.");
+    await userEvent.click(screen.getByRole("button", { name: "본문에 적용" }));
+    expect(onApplyRevision).toHaveBeenCalledWith(
+      { text: "원래 문장.", start: 30 }, "고친 문장.");
+  });
+
   it("opens saved next-scene candidates but leaves append and legacy candidates as copy only", async () => {
     // Under-strict: async/reloaded results must retain the creation path.
     // Over-strict: append and pre-intent records must not create new scenes.

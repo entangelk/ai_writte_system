@@ -2466,6 +2466,30 @@ main {
   white-space: pre-wrap;
 }
 
+/* 현재 글 수정(오너 2026-12-02): 원문과 수정안을 나란히. 좁은 드로어에서는 위아래로 접힌다. */
+.revision-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+
+.revision-text {
+  margin: 0.5rem 0 0;
+  color: var(--text-body);
+  font-size: var(--type-reading);
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.revision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
 /* 후보 본문 접기(오너 2026-09-08 *"이어쓰기에 있는 글들이 너무 긴데 접어둘 수 없나?"*).
    네이티브 <details> 라 상태가 없다 — summary 를 눌리는 줄로 보이게만 손본다. 방금 만든
    후보(.candidate-fold)는 기본 펼침, 지나간 후보(.scratch-recovery-fold)는 기본 접힘이다. */

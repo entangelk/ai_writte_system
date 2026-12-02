@@ -21,6 +21,11 @@ import { useWritingBudget } from "./useWritingBudget";
 import { estimateTokens, formatInstructionCount } from "./tokenEstimate";
 import { confirmPrompt, formatResetMoment } from "./quotaConfirm";
 import { NextSceneButton, type CreateNextScene } from "./NextSceneButton";
+import {
+  RevisionCompare,
+  type ApplyRevision,
+  type RevisionTarget,
+} from "./RevisionCompare";
 
 // continue_scene emits a draft_patch (writing-workspace brief §확인된 계약). These
 // are fixed for the C1 slice; a later slice may expose other task/output types.
@@ -49,6 +54,11 @@ type WritingPanelProps = {
   // 오너 정책(2026-12-02): 이 장면 뒤에 활성 장면이 이미 있으면 "다음 장면 시작"
   // 선택지 자체를 없앤다(서버도 409 로 막는다).
   nextSceneExists?: boolean;
+  // 현재 글 수정(오너 2026-12-02, scene-text-revision-decisions.md D1=C): 편집기 선택이
+  // 있으면 그 구간, 없으면 장면 전체. `selected` 는 화면 문구("선택한 구간"/"장면 전체")용.
+  revisionTarget?: (RevisionTarget & { selected: boolean }) | null;
+  // D3=A: 수정안을 편집기의 그 구간에 미저장으로 적용한다.
+  onApplyRevision?: ApplyRevision;
 };
 
 type WritingBlock =
@@ -250,6 +260,14 @@ export function WritingPanel(props: WritingPanelProps) {
    * 14번 항목). 새 하단 동작의 실패는 그 자리에서 말한다.
    */
   const [copyError, setCopyError] = useState<string | null>(null);
+  // 현재 글 수정(2026-12-02). 이어쓰기 후보(Gate·자동 개선이 붙는다)와 섞지 않는다 —
+  // 수정안에는 Gate 가 돌지 않는다(유예).
+  const [mode, setMode] = useState<"continue" | "revise">("continue");
+  const [revision, setRevision] =
+    useState<{ requestId: string; target: RevisionTarget; text: string } | null>(null);
+  const revising = mode === "revise";
+  const revisionTarget = props.revisionTarget ?? null;
+  const revisionReady = revisionTarget !== null && revisionTarget.text.trim() !== "";
 
   const availability = availabilityOf(props);
   // 선택해 둔 뒤 다음 장면이 생겨도(자동 생성 등) 숨은 선택지로 보내지 않는다.
@@ -264,7 +282,75 @@ export function WritingPanel(props: WritingPanelProps) {
 
   function onSubmitGenerate(event: React.FormEvent) {
     event.preventDefault();
-    void runGenerate();
+    void (revising ? runRevise() : runGenerate());
+  }
+
+  /**
+   * 현재 글 수정 한 번(오너 2026-12-02). 이어쓰기와 같은 유료 요청·가용 조건이고, 출력
+   * 분량은 서버가 원문 길이로 정한다 — 짧으면 수정안이 바로 오고, 길면 백그라운드 job 이
+   * 되어 결과 패드에 원문·수정안으로 나타난다.
+   */
+  async function runRevise(options: BillableRequestOptions = {}) {
+    const trimmed = instruction.trim();
+    if (
+      trimmed === "" ||
+      busyRef.current ||
+      availability.blocked ||
+      latestVersionId === null ||
+      revisionTarget === null ||
+      !revisionReady
+    ) {
+      return;
+    }
+    const target = { text: revisionTarget.text, start: revisionTarget.start };
+    busyRef.current = true;
+    setBusy("generating");
+    setError(null);
+    setRetryable(false);
+    setNotice(null);
+    setPendingConfirm(null);
+    setCandidate(null);
+    setGate(null);
+    setLoopResult(null);
+    setRevision(null);
+    const requestId = crypto.randomUUID();
+    try {
+      setProgress("근거를 검색하고 글을 고치는 중…");
+      const produced = await generateWriting(projectId, {
+        request_id: requestId,
+        instruction: trimmed,
+        draft_excerpt: "",
+        max_tokens: MAX_TOKENS,
+        output_length: "short",
+        task_type: "revise_text",
+        current_position: { draft_id: draftId, version_id: latestVersionId },
+        intent: "append_current",
+        next_unit: null,
+        target_text: target.text,
+        target_start: target.start,
+      }, options);
+      void refreshQuota();
+      if ("job" in produced) {
+        onAsyncJobStarted?.(produced.job);
+        setNotice(
+          "백그라운드에서 고치는 중입니다. 완료되면 결과 패드에 원문과 수정안이 표시됩니다.",
+        );
+        return;
+      }
+      setRevision({ requestId, target, text: produced.text });
+    } catch (err) {
+      if (await handleQuotaRefusal(err, () =>
+        void runRevise({ confirmDuplicate: true }), "하나 더 고치기")) {
+        return;
+      }
+      const described = describeWritingError(err);
+      setError(described.message);
+      setRetryable(described.retryable);
+    } finally {
+      setProgress(null);
+      busyRef.current = false;
+      setBusy(null);
+    }
   }
 
   /**
@@ -362,6 +448,7 @@ export function WritingPanel(props: WritingPanelProps) {
     setLoopResult(null);
     setCopied(false);
     setCopyError(null);
+    setRevision(null);
     loopIntentRef.current = null;
     const baseVersionId = latestVersionId;
     const requestId = crypto.randomUUID();
@@ -594,14 +681,50 @@ export function WritingPanel(props: WritingPanelProps) {
       )}
 
       <form className="writing-form" onSubmit={onSubmitGenerate}>
-        <label htmlFor="writing-instruction">이어쓰기 지시</label>
+        <fieldset className="writing-mode" disabled={readOnly || busy !== null}>
+          <legend>작업</legend>
+          <label>
+            <input
+              type="radio"
+              name="writing-mode"
+              value="continue"
+              checked={!revising}
+              onChange={() => setMode("continue")}
+            />
+            이어쓰기
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="writing-mode"
+              value="revise"
+              checked={revising}
+              onChange={() => setMode("revise")}
+            />
+            현재 글 수정
+          </label>
+        </fieldset>
+
+        {revising && (
+          <p className="writing-revise-target" role="status">
+            {revisionTarget === null || !revisionReady
+              ? "고칠 글이 없습니다. 본문을 저장한 뒤 다시 시도하세요."
+              : revisionTarget.selected
+                ? `선택한 구간 ${[...revisionTarget.text].length}자를 고칩니다.`
+                : `장면 전체(${[...revisionTarget.text].length}자)를 고칩니다. 일부만 고치려면 편집기에서 그 부분을 선택하세요.`}
+          </p>
+        )}
+
+        <label htmlFor="writing-instruction">{revising ? "수정 지시" : "이어쓰기 지시"}</label>
         <textarea
           id="writing-instruction"
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
           readOnly={readOnly}
           rows={3}
-          placeholder="예: 아린이 성문을 지나 도시로 들어가는 장면을 이어써줘."
+          placeholder={revising
+            ? "예: 문장을 더 짧고 긴장감 있게 다듬어줘."
+            : "예: 아린이 성문을 지나 도시로 들어가는 장면을 이어써줘."}
         />
         {(() => {
           // K-4: 현재 출력 프리셋의 R-a 유도 예산 대비 90% 를 넘으면 소프트 경고(색 변화).
@@ -621,6 +744,8 @@ export function WritingPanel(props: WritingPanelProps) {
           );
         })()}
 
+        {/* 현재 글 수정에서는 분량을 서버가 원문 길이로 정하고 다음 장면도 없다. */}
+        {!revising && (<>
         <label htmlFor="writing-output-length">생성 분량</label>
         <select
           id="writing-output-length"
@@ -683,6 +808,7 @@ export function WritingPanel(props: WritingPanelProps) {
             />
           </div>
         )}
+        </>)}
 
         <div className="writing-actions">
           <button
@@ -691,13 +817,28 @@ export function WritingPanel(props: WritingPanelProps) {
               availability.blocked ||
               busy !== null ||
               instruction.trim() === "" ||
-              !nextUnitReady
+              (revising ? !revisionReady : !nextUnitReady)
             }
           >
-            {busy === "generating" ? "생성 중…" : "이어쓰기 생성"}
+            {busy === "generating"
+              ? "생성 중…"
+              : revising ? "수정안 만들기" : "이어쓰기 생성"}
           </button>
         </div>
       </form>
+
+      {revision !== null && (
+        <div className="candidate-panel" aria-label="수정안">
+          <p className="eyebrow">수정안 (원문과 비교)</p>
+          <RevisionCompare
+            key={revision.requestId}
+            target={revision.target}
+            text={revision.text}
+            onApply={props.onApplyRevision}
+            disabled={readOnly}
+          />
+        </div>
+      )}
 
       {progress !== null && (
         <p className="writing-progress" role="status" aria-live="polite">

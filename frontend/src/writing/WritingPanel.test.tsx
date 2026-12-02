@@ -1095,3 +1095,80 @@ describe("WritingPanel — 요청 quota (Slice 8.4 W3=A · W5=B)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("WritingPanel — 현재 글 수정 (오너 2026-12-02, scene-text-revision-decisions.md)", () => {
+  const target = { text: "그는 문을 열었다.", start: 12, selected: true };
+
+  async function revise(fetchMock: ReturnType<typeof mockFetch>) {
+    await userEvent.click(screen.getByLabelText("현재 글 수정"));
+    await userEvent.type(screen.getByLabelText("수정 지시"), "더 긴장감 있게");
+    await userEvent.click(screen.getByRole("button", { name: "수정안 만들기" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  }
+
+  it("sends the selected text as revise_text, skips the Gate, and applies the replacement", async () => {
+    // Under-strict: 원문·위치가 요청에 실리고 적용이 그 원문을 대상으로 한다.
+    // Over-strict: 수정안에는 Gate 가 돌지 않는다(호출 1건뿐), 다음 장면 필드가 없다.
+    const onApplyRevision = vi.fn().mockReturnValue(null);
+    const fetchMock = mockFetch({ body: {
+      ...candidate, task_type: "revise_text", output_type: "replacement",
+      text: "그는 숨을 죽이고 문을 밀었다.",
+    } });
+    renderPanel({ revisionTarget: target, onApplyRevision });
+    expect(screen.queryByLabelText("생성 분량")).not.toBeNull();
+    await userEvent.click(screen.getByLabelText("현재 글 수정"));
+    expect(screen.getByText("선택한 구간 10자를 고칩니다.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("생성 분량")).toBeNull();
+    expect(screen.queryByLabelText("같은 장의 다음 장면 시작")).toBeNull();
+    await userEvent.type(screen.getByLabelText("수정 지시"), "더 긴장감 있게");
+    await userEvent.click(screen.getByRole("button", { name: "수정안 만들기" }));
+
+    const comparison = await screen.findByRole("region", { name: "수정안" });
+    expect(comparison).toHaveTextContent("그는 숨을 죽이고 문을 밀었다.");
+    expect(screen.getByRole("region", { name: "원문" })).toHaveTextContent("그는 문을 열었다.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent).toMatchObject({
+      task_type: "revise_text", target_text: "그는 문을 열었다.", target_start: 12,
+      intent: "append_current", next_unit: null, instruction: "더 긴장감 있게",
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "본문에 적용" }));
+    expect(onApplyRevision).toHaveBeenCalledWith(
+      { text: "그는 문을 열었다.", start: 12 }, "그는 숨을 죽이고 문을 밀었다.");
+    expect(screen.getByRole("button", { name: "적용했습니다" })).toBeDisabled();
+  });
+
+  it("says the whole scene is revised when nothing is selected", async () => {
+    renderPanel({ revisionTarget: { text: "장면 전체 본문", start: 0, selected: false } });
+    await userEvent.click(screen.getByLabelText("현재 글 수정"));
+    expect(screen.getByText(/장면 전체\(8자\)를 고칩니다/)).toBeInTheDocument();
+  });
+
+  it("shows why it could not apply and keeps the button usable", async () => {
+    const onApplyRevision = vi.fn().mockReturnValue("본문이 바뀌어 원문을 찾지 못했습니다.");
+    const fetchMock = mockFetch({ body: {
+      ...candidate, task_type: "revise_text", output_type: "replacement", text: "수정안",
+    } });
+    renderPanel({ revisionTarget: target, onApplyRevision });
+    await revise(fetchMock);
+    await userEvent.click(await screen.findByRole("button", { name: "본문에 적용" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("원문을 찾지 못했습니다");
+    expect(screen.getByRole("button", { name: "본문에 적용" })).toBeEnabled();
+  });
+
+  it("hands a long revision to the background job pad", async () => {
+    const onAsyncJobStarted = vi.fn();
+    const job = {
+      job_id: "wgj-1", request_id: "uuid-1", project_id: "p1", draft_id: "d1",
+      version_id: "v3", task_type: "revise_text", output_length: "long",
+      status: "pending", created_at: "2026-12-02T00:00:00Z", result_scratch_id: null,
+      next_scene_draft_id: null, failure_reason: null, failure_detail: null,
+    };
+    const fetchMock = mockFetch({ status: 202, body: { job, idempotent_replay: false } });
+    renderPanel({ revisionTarget: target, onAsyncJobStarted });
+    await revise(fetchMock);
+    await waitFor(() => expect(onAsyncJobStarted).toHaveBeenCalledWith(job));
+    expect(screen.getByText(/결과 패드에 원문과 수정안이 표시됩니다/)).toBeInTheDocument();
+  });
+});

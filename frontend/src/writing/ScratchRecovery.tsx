@@ -6,6 +6,7 @@ import {
   type ScratchCandidate,
 } from "../api/client";
 import { NextSceneButton, type CreateNextScene } from "./NextSceneButton";
+import { RevisionCompare, type ApplyRevision } from "./RevisionCompare";
 
 type ScratchRecoveryProps = {
   projectId: string;
@@ -15,6 +16,8 @@ type ScratchRecoveryProps = {
   refreshKey?: number;
   readOnly?: boolean;
   onCreateNextScene?: CreateNextScene;
+  // 현재 글 수정(2026-12-02): 수정안 항목을 편집기의 그 구간에 미저장으로 적용한다.
+  onApplyRevision?: ApplyRevision;
 };
 
 // Pre-dogfood safety net (brief D0=B/D1=B/D2=A): a candidate generated but not
@@ -121,8 +124,23 @@ export function ScratchRecovery(props: ScratchRecoveryProps) {
               WritingPanel 쪽 주석 참조). 상태 없이 네이티브 <details> 로 접는다.
             */}
             <details className="scratch-recovery-fold">
-              <summary>{previewOf(entry.candidate_text)}</summary>
-              <pre className="scratch-recovery-text">{entry.candidate_text}</pre>
+              <summary>
+                {entry.output_type === "replacement" ? "[수정안] " : ""}
+                {previewOf(entry.candidate_text)}
+              </summary>
+              {entry.output_type === "replacement" &&
+              typeof entry.target_text === "string" &&
+              typeof entry.target_start === "number" ? (
+                // 현재 글 수정(2026-12-02): 원문과 나란히 보이고 그 구간에 적용한다.
+                <RevisionCompare
+                  target={{ text: entry.target_text, start: entry.target_start }}
+                  text={entry.candidate_text}
+                  onApply={props.onApplyRevision}
+                  disabled={props.readOnly === true}
+                />
+              ) : (
+                <pre className="scratch-recovery-text">{entry.candidate_text}</pre>
+              )}
             </details>
             <div className="scratch-recovery-actions">
               <button

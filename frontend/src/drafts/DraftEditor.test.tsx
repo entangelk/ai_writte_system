@@ -2190,3 +2190,81 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
     ).not.toBeInTheDocument();
   });
 });
+
+describe("DraftEditor — 현재 글 수정 적용 (오너 2026-12-02)", () => {
+  const saved = "앞 문장. 그는 문을 열었다. 뒤 문장.";
+
+  function routeRevision(replacementText: string) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/writing/scratch")) return response({ body: { items: [] } });
+      if (url.includes("/writing/budget")) return response({ body: { context_budget_tokens: {} } });
+      if (url.includes("/writing/draft-state")) {
+        return response({ body: { draft_id: "d1", active_jobs: [], next_scene_exists: false } });
+      }
+      if (url === "/api/me/quota") return response({ status: 401, body: { detail: "로그인 필요" } });
+      if (url === "/api/projects/p1") return response({ body: project });
+      if (url === "/api/projects/p1/drafts/d1") return response({ body: draft });
+      if (url.endsWith("/d1/versions")) return response({ body: { versions: [version1] } });
+      if (url.endsWith("/d1/versions/v1")) return response({ body: detail(version1, saved) });
+      if (url.endsWith("/writing/generate") && init?.method === "POST") {
+        return response({ body: {
+          request_id: "r1", project_id: "p1", task_type: "revise_text",
+          output_type: "replacement", text: replacementText, status: "candidate",
+          self_reported_constraints: [], candidate_claims: [], new_memory_hints: [],
+          risk_notes: [], candidate_id: null, generated_by_model: "fake",
+          intent: "append_current", next_unit: null,
+        } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  async function reviseSelection(start: number, end: number) {
+    const editor = await screen.findByDisplayValue(saved) as HTMLTextAreaElement;
+    editor.setSelectionRange(start, end);
+    fireEvent.select(editor);
+    await userEvent.click(screen.getByLabelText("현재 글 수정"));
+    await userEvent.type(screen.getByLabelText("수정 지시"), "긴장감 있게");
+    await userEvent.click(screen.getByRole("button", { name: "수정안 만들기" }));
+    await userEvent.click(await screen.findByRole("button", { name: "본문에 적용" }));
+    return editor;
+  }
+
+  it("replaces only the selected passage and leaves the change unsaved", async () => {
+    // Under-strict: 선택한 구간이 수정안으로 바뀐다. Over-strict: 앞뒤 본문은 그대로이고,
+    // 적용만으로 저장(version POST)이 나가지 않는다(D3=A).
+    const fetchMock = routeRevision("그는 숨을 죽이고 문을 밀었다.");
+    renderEditor();
+    const editor = await reviseSelection(6, 16);
+
+    expect(editor).toHaveValue("앞 문장. 그는 숨을 죽이고 문을 밀었다. 뒤 문장.");
+    expect(screen.getByText(/수정안을 본문에 적용했습니다/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
+    const generate = fetchMock.mock.calls.find(([url]) => url.endsWith("/writing/generate"));
+    expect(JSON.parse(generate![1]!.body as string)).toMatchObject({
+      task_type: "revise_text", target_text: "그는 문을 열었다.", target_start: 6,
+    });
+    expect(fetchMock.mock.calls.some(([url, init]) =>
+      url.endsWith("/versions") && init?.method === "POST")).toBe(false);
+  });
+
+  it("refuses to apply when the original is no longer where it was", async () => {
+    routeRevision("고친 글");
+    renderEditor();
+    const editor = await screen.findByDisplayValue(saved) as HTMLTextAreaElement;
+    editor.setSelectionRange(6, 16);
+    fireEvent.select(editor);
+    await userEvent.click(screen.getByLabelText("현재 글 수정"));
+    await userEvent.type(screen.getByLabelText("수정 지시"), "긴장감 있게");
+    await userEvent.click(screen.getByRole("button", { name: "수정안 만들기" }));
+    const apply = await screen.findByRole("button", { name: "본문에 적용" });
+    // 수정안이 오는 사이 사용자가 그 부분을 지웠다.
+    fireEvent.change(editor, { target: { value: "앞 문장. 뒤 문장." } });
+    await userEvent.click(apply);
+
+    expect(editor).toHaveValue("앞 문장. 뒤 문장.");
+    expect(screen.getByRole("alert")).toHaveTextContent("원문을 찾지 못했습니다");
+  });
+});

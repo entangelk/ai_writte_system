@@ -3159,6 +3159,10 @@ export interface components {
             query?: string | null;
             /** Request Id */
             request_id: string;
+            /** Target Start */
+            target_start?: number | null;
+            /** Target Text */
+            target_text?: string | null;
             /**
              * Task Type
              * @default continue_scene
@@ -3234,7 +3238,7 @@ export interface components {
          * WritingOutputType
          * @enum {string}
          */
-        WritingOutputType: "draft_patch";
+        WritingOutputType: "draft_patch" | "replacement";
         /** WritingReportRequest */
         WritingReportRequest: {
             /** Candidate Text */
@@ -3346,7 +3350,7 @@ export interface components {
          * WritingTaskType
          * @enum {string}
          */
-        WritingTaskType: "continue_scene";
+        WritingTaskType: "continue_scene" | "revise_text";
     };
     responses: never;
     parameters: never;

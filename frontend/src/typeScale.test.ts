@@ -149,6 +149,8 @@ const MIGRATED: Record<string, string> = {
   ".editor-form textarea": "reading",
   ".candidate-text": "reading",
   ".scratch-recovery-text": "reading",
+  // 현재 글 수정(2026-12-02): 원문·수정안 비교 본문.
+  ".revision-text": "reading",
 
   ".review-summary-heading strong": "subhead",
 

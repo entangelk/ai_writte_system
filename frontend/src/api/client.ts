@@ -974,6 +974,10 @@ export interface ScratchCandidate {
   /** Version the candidate was generated against (async-pad D7); null for
    * records written before the field existed. */
   version_id: string | null;
+  /** 현재 글 수정(task_type=revise_text, 2026-12-02): 고친 원문과 저장본 안의 시작
+   * 위치 — 패드에서 "본문에 적용"할 구간. 이어쓰기 항목·옛 기록은 null(또는 없음). */
+  target_text?: string | null;
+  target_start?: number | null;
   created_at: string;
 }
 

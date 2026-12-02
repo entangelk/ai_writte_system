@@ -32,6 +32,7 @@ import { AnalysisTrigger } from "../review/AnalysisTrigger";
 import { WorkspaceReviewPanel } from "../review/WorkspaceReviewPanel";
 import { SceneNotePanel } from "../notes/SceneNotePanel";
 import type { NextSceneSeed } from "../writing/NextSceneButton";
+import type { RevisionTarget } from "../writing/RevisionCompare";
 
 type SaveIntent = {
   key: string;
@@ -120,6 +121,9 @@ export function DraftEditor() {
   const [analysisStatus, setAnalysisStatus] = useState<
     "idle" | "running" | "failed" | "complete"
   >("idle");
+  // 현재 글 수정(2026-12-02): 편집기 선택 구간(문자열 인덱스). 없으면 장면 전체를 고친다.
+  const [editorSelection, setEditorSelection] =
+    useState<{ start: number; end: number } | null>(null);
   // 백그라운드 생성이 자동으로 연 다음 장면(초안 상태) — 바로 열 수 있게 링크를 준다.
   const [autoOpenedSceneId, setAutoOpenedSceneId] = useState<string | null>(null);
   const [pendingReviewCount, setPendingReviewCount] = useState<number | null>(null);
@@ -199,6 +203,7 @@ export function DraftEditor() {
         setProject(nextProject);
         setDraft(nextDraft);
         setAutoOpenedSceneId(null);
+        setEditorSelection(null);
         const initialText = seedText ?? serverDraftText;
         setRawText(initialText ?? nextText);
         setBaseline(nextText);
@@ -268,6 +273,40 @@ export function DraftEditor() {
     () => !dirty || window.confirm("저장하지 않은 변경 사항을 버리고 페이지를 이동하시겠습니까?"),
     [dirty],
   );
+
+  // 현재 글 수정(오너 2026-12-02, scene-text-revision-decisions.md). 고칠 원문은 선택
+  // 구간, 없으면 장면 전체다(D1=C). 생성은 미저장 변경이 없을 때만 열리므로 이 원문은
+  // 저장된 최신 본문의 일부다.
+  const revisionTarget = editorSelection !== null && editorSelection.end <= rawText.length
+    ? {
+      text: rawText.slice(editorSelection.start, editorSelection.end),
+      start: editorSelection.start,
+      selected: true,
+    }
+    : { text: rawText, start: 0, selected: false };
+
+  // D3=A: 수정안을 편집기의 그 구간에 **미저장**으로 넣는다. 저장은 사용자가 한다.
+  // 원문이 그 자리에 그대로 있으면 거기를, 아니면 본문에서 원문을 유일하게 찾을 때만
+  // 바꾼다 — 못 찾거나 여러 곳이면 엉뚱한 곳을 바꾸느니 적용하지 않는다.
+  function applyRevision(target: RevisionTarget, replacement: string): string | null {
+    if (readOnly || saving || finalizing || selecting || creatingNextScene) {
+      return "지금은 본문을 바꿀 수 없습니다.";
+    }
+    let index = rawText.slice(target.start, target.start + target.text.length) === target.text
+      ? target.start
+      : -1;
+    if (index < 0) {
+      const first = rawText.indexOf(target.text);
+      if (first >= 0 && rawText.indexOf(target.text, first + 1) < 0) index = first;
+    }
+    if (index < 0) {
+      return "본문이 바뀌어 원문을 찾지 못했습니다. 수정안을 직접 옮겨 주세요.";
+    }
+    setRawText(rawText.slice(0, index) + replacement + rawText.slice(index + target.text.length));
+    setEditorSelection(null);
+    setNotice("수정안을 본문에 적용했습니다. 아직 저장되지 않았습니다. 검토한 뒤 저장하세요.");
+    return null;
+  }
 
   async function createNextScene(seed: NextSceneSeed): Promise<boolean> {
     if (projectId === undefined || draft === null || readOnly || saving || finalizing || selecting ||
@@ -784,6 +823,13 @@ export function DraftEditor() {
                 setNotice(null);
                 setSourceNotice(null);
               }}
+              onSelect={(event) => {
+                // 현재 글 수정(2026-12-02): 선택이 있으면 그 구간을 고친다(D1=C).
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                setEditorSelection(selectionEnd > selectionStart
+                  ? { start: selectionStart, end: selectionEnd }
+                  : null);
+              }}
               readOnly={readOnly || selecting || creatingNextScene}
               aria-busy={selecting}
               spellCheck="true"
@@ -974,6 +1020,7 @@ export function DraftEditor() {
                       refreshKey={scratchRefresh}
                       readOnly={readOnly}
                       onCreateNextScene={hasNextScene ? undefined : createNextScene}
+                      onApplyRevision={applyRevision}
                     />
                     <WritingPanel
                       key={`writing:${draftId}`}
@@ -987,6 +1034,8 @@ export function DraftEditor() {
                       onAsyncJobStarted={trackGenerationJob}
                       onCreateNextScene={hasNextScene ? undefined : createNextScene}
                       nextSceneExists={hasNextScene}
+                      revisionTarget={revisionTarget}
+                      onApplyRevision={applyRevision}
                     />
                   </div>
                   <div
