@@ -46,6 +46,9 @@ type WritingPanelProps = {
   // background job, so the editor starts polling it for the result pad.
   onAsyncJobStarted?: (job: WritingGenerationJob) => void;
   onCreateNextScene?: CreateNextScene;
+  // 오너 정책(2026-12-02): 이 장면 뒤에 활성 장면이 이미 있으면 "다음 장면 시작"
+  // 선택지 자체를 없앤다(서버도 409 로 막는다).
+  nextSceneExists?: boolean;
 };
 
 type WritingBlock =
@@ -249,7 +252,9 @@ export function WritingPanel(props: WritingPanelProps) {
   const [copyError, setCopyError] = useState<string | null>(null);
 
   const availability = availabilityOf(props);
-  const startingNextUnit = writingIntent === "start_next_unit";
+  // 선택해 둔 뒤 다음 장면이 생겨도(자동 생성 등) 숨은 선택지로 보내지 않는다.
+  const startingNextUnit =
+    writingIntent === "start_next_unit" && props.nextSceneExists !== true;
   // A new unit needs a nonblank title; the backend rejects a blank one with 400.
   const nextUnitReady = !startingNextUnit || nextTitle.trim() !== "";
   const eligibleFinding =
@@ -377,7 +382,7 @@ export function WritingPanel(props: WritingPanelProps) {
         output_length: outputLength,
         task_type: TASK_TYPE,
         current_position: position,
-        intent: writingIntent,
+        intent: startingNextUnit ? "start_next_unit" : "append_current",
         next_unit: generateNextUnit,
       }, options);
       void refreshQuota();
@@ -390,7 +395,9 @@ export function WritingPanel(props: WritingPanelProps) {
       if ("job" in produced) {
         onAsyncJobStarted?.(produced.job);
         setNotice(
-          "백그라운드 생성을 시작했습니다. 완료되면 결과 패드에 표시됩니다.",
+          startingNextUnit
+            ? "백그라운드 생성을 시작했습니다. 완료되면 다음 장면이 초안 상태로 만들어집니다."
+            : "백그라운드 생성을 시작했습니다. 완료되면 결과 패드에 표시됩니다.",
         );
         return;
       }
@@ -640,16 +647,18 @@ export function WritingPanel(props: WritingPanelProps) {
             />
             현재 유닛에 이어쓰기
           </label>
-          <label>
-            <input
-              type="radio"
-              name="writing-intent"
-              value="start_next_unit"
-              checked={startingNextUnit}
-              onChange={() => setWritingIntent("start_next_unit")}
-            />
-            같은 장의 다음 장면 시작
-          </label>
+          {props.nextSceneExists !== true && (
+            <label>
+              <input
+                type="radio"
+                name="writing-intent"
+                value="start_next_unit"
+                checked={startingNextUnit}
+                onChange={() => setWritingIntent("start_next_unit")}
+              />
+              같은 장의 다음 장면 시작
+            </label>
+          )}
         </fieldset>
 
         {startingNextUnit && (

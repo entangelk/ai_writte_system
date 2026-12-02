@@ -22,6 +22,13 @@ function response({ status = 200, body }: MockResponse) {
 // indices and call counts below keep describing the editor's own requests only.
 // (The always-mounted WorkspaceReviewPanel skips its fetch when its tab is
 // inactive — see `tabActive` — so no review-inbox stub is needed here.)
+let draftStateStub: {
+  draft_id: string;
+  active_jobs: unknown[];
+  next_scene_exists: boolean;
+} = { draft_id: "d1", active_jobs: [], next_scene_exists: false };
+let sceneDraftStub: string | null = null;
+
 function stubFetch<T extends ReturnType<typeof vi.fn>>(fetchMock: T): T {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (typeof url === "string" && url.includes("/writing/scratch")) {
@@ -39,6 +46,18 @@ function stubFetch<T extends ReturnType<typeof vi.fn>>(fetchMock: T): T {
             context_budget_tokens: { short: 8192, medium: 8192, long: 8192 },
           },
         }),
+      );
+    }
+    // 2026-12-02: 장면 진입 시 이어쓰기 상태(진행 중 job·다음 장면 존재)와 version 없는
+    // 장면의 서버 초안을 읽는다. 이 파일의 순서 고정 흐름과 직교라 같은 식으로 답한다.
+    if (typeof url === "string" && url.includes("/writing/draft-state")) {
+      return Promise.resolve(
+        response({ body: draftStateStub }),
+      );
+    }
+    if (typeof url === "string" && url.endsWith("/scene-draft")) {
+      return Promise.resolve(
+        response({ body: { draft_id: "d1", body: sceneDraftStub, created_at: null } }),
       );
     }
     return fetchMock(url, init);
@@ -129,6 +148,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetMemberQuota();
+  draftStateStub = { draft_id: "d1", active_jobs: [], next_scene_exists: false };
+  sceneDraftStub = null;
   Reflect.deleteProperty(URL, "createObjectURL");
   Reflect.deleteProperty(URL, "revokeObjectURL");
 });
@@ -244,6 +265,72 @@ describe("DraftEditor", () => {
       "/api/projects/p1/drafts/d1",
       "/api/projects/p1/drafts/d1/versions",
     ]);
+  });
+
+  it("opens a zero-version auto-opened scene with its server-held AI draft, unsaved", async () => {
+    // 다음 장면 자동 생성(2026-12-02). Under-strict: 워커가 연 장면을 열면 초안이 보여야
+    // 한다. Over-strict: 초안은 저장본이 아니다 — 열기만으로 저장(POST)이 나가지 않는다.
+    sceneDraftStub = "AI가 쓴 다음 장면";
+    const fetchMock = mockFetch(
+      { body: project },
+      { body: draft },
+      { body: { versions: [] } },
+    );
+
+    renderEditor();
+
+    expect(await screen.findByDisplayValue("AI가 쓴 다음 장면")).toBeInTheDocument();
+    expect(screen.getByText(/AI가 만든 다음 장면 초안입니다/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("never replaces a saved version with the server-held AI draft", async () => {
+    sceneDraftStub = "옛 AI 초안";
+    mockFetch({ body: project }, { body: draft }, { body: { versions: [version1] } },
+      { body: detail(version1, "저장된 본문") });
+    renderEditor();
+    expect(await screen.findByDisplayValue("저장된 본문")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("옛 AI 초안")).toBeNull();
+  });
+
+  it("hides next-scene creation when the chapter already has a next scene", async () => {
+    // 오너 정책(2026-12-02). Under-strict: 다음 장면이 있으면 선택지가 없다.
+    // Over-strict: 다음 장면이 없으면 선택지가 그대로 있다(아래 두 번째 렌더).
+    draftStateStub = { draft_id: "d1", active_jobs: [], next_scene_exists: true };
+    mockFetch({ body: project }, { body: draft }, { body: { versions: [version1] } },
+      { body: detail(version1, "본문") });
+    const first = renderEditor();
+    expect(await screen.findByDisplayValue("본문")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByLabelText("같은 장의 다음 장면 시작")).toBeNull());
+    expect(screen.getByLabelText("현재 유닛에 이어쓰기")).toBeInTheDocument();
+    first.unmount();
+
+    draftStateStub = { draft_id: "d1", active_jobs: [], next_scene_exists: false };
+    mockFetch({ body: project }, { body: draft }, { body: { versions: [version1] } },
+      { body: detail(version1, "본문") });
+    renderEditor();
+    expect(await screen.findByLabelText("같은 장의 다음 장면 시작")).toBeInTheDocument();
+  });
+
+  it("shows a job still running on the server when the scene is entered", async () => {
+    // 오너 관측(2026-12-02): 백그라운드 생성 중에 들어오면 아무것도 안 보였다.
+    draftStateStub = {
+      draft_id: "d1",
+      active_jobs: [{
+        job_id: "wgj-1", request_id: "r1", project_id: "p1", draft_id: "d1",
+        version_id: "v1", task_type: "continue_scene", output_length: "long",
+        status: "running", created_at: "2026-12-02T00:42:52Z",
+        result_scratch_id: null, next_scene_draft_id: null,
+        failure_reason: null, failure_detail: null,
+      }],
+      next_scene_exists: false,
+    };
+    mockFetch({ body: project }, { body: draft }, { body: { versions: [version1] } },
+      { body: detail(version1, "본문") });
+    renderEditor();
+    expect(await screen.findByText(/생성 중/)).toBeInTheDocument();
   });
 
   it("loads the greatest version number and displays its exact raw text", async () => {

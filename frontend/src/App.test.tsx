@@ -50,6 +50,16 @@ function mockFetch(...responses: Array<{ body: unknown; status?: number }>) {
         }),
       );
     }
+    // 2026-12-02: 장면 진입 시 이어쓰기 상태와 version 없는 장면의 서버 초안을 읽는다 —
+    // 라우팅과 직교라 같은 식으로 기록 밖에서 답한다.
+    if (typeof url === "string" && url.includes("/writing/draft-state")) {
+      return Promise.resolve(
+        response({ draft_id: "d1", active_jobs: [], next_scene_exists: false }),
+      );
+    }
+    if (typeof url === "string" && url.endsWith("/scene-draft")) {
+      return Promise.resolve(response({ draft_id: "d1", body: null, created_at: null }));
+    }
     return fetchMock(url, init);
   });
   return fetchMock;

@@ -3307,6 +3307,10 @@ class WritingErrorContractDeclarationTest(unittest.TestCase):
              "503", "504"},
         ("/projects/{project_id}/writing/generation-jobs/{job_id}", "get"):
             {"401", "403", "404", "503"},
+        # 2026-12-02: 장면 진입 시 이어쓰기 상태(진행 중 job·다음 장면 존재). 503 은
+        # 저장소 + 장면 계층 무결성(has_next_scene 이 장 순서를 읽는다) 얼굴이다.
+        ("/projects/{project_id}/writing/draft-state", "get"):
+            {"401", "403", "404", "503"},
         ("/projects/{project_id}/writing/generation-jobs/{job_id}/retry", "post"):
             {"401", "402", "403", "404", "409", "429", "503"},
         ("/projects/{project_id}/writing/gate", "post"):
@@ -3355,7 +3359,7 @@ class WritingErrorContractDeclarationTest(unittest.TestCase):
                 ["content"]["application/json"]["schema"])
 
     def test_declared_error_statuses_match_the_lock_list(self):
-        self.assertEqual(len(self.EXPECTED), 14)
+        self.assertEqual(len(self.EXPECTED), 15)
         for (path, method), expected in self.EXPECTED.items():
             with self.subTest(path=path, method=method):
                 self.assertEqual(self._declared(path, method), expected)

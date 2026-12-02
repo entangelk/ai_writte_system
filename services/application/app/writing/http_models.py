@@ -225,10 +225,15 @@ class WritingGenerationJobPayload(BaseModel):
     failure_detail: str | None = None
 
 
-class WritingGenerationJobListPayload(BaseModel):
-    # GET .../writing/generation-jobs?draft_id= — the draft's pending/running
-    # jobs, newest first (오너 2026-12-02: 재진입 시 생성 중 확인).
-    items: list[WritingGenerationJobPayload]
+class WritingDraftStatePayload(BaseModel):
+    # GET .../writing/draft-state?draft_id= (오너 2026-12-02). What the writing
+    # screen needs from the server when a Scene opens: its pending/running jobs
+    # (newest first — so re-entry shows "생성 중"), and whether an active Scene
+    # already follows it in the Chapter (then "다음 장면 시작" is hidden; the
+    # generate endpoint answers 409 on the same judgement).
+    draft_id: str
+    active_jobs: list[WritingGenerationJobPayload]
+    next_scene_exists: bool
 
 
 # --- Partial-failure envelope models (responses={} documentation only) -----

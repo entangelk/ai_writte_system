@@ -325,18 +325,25 @@ class ScratchGenerateHttpTest(unittest.TestCase):
         # previous scene.
         scratch = WritingScratchService(InMemoryWritingScratchRepository())
         client, project_id = _generate_app(scratch, content="새 장면 본문")
+        # 2026-12-02: start_next_unit 은 실제 장면에서만 시작한다(다음 장면 존재 검사가
+        # 그 장면을 읽는다 — 없는 원고는 404).
+        chapter_id = client.post(
+            f"/projects/{project_id}/chapters", json={"title": "장 1"}).json()["id"]
+        draft_id = client.post(
+            f"/projects/{project_id}/drafts",
+            json={"chapter_id": chapter_id, "title": "장면 1"}).json()["id"]
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={
                 "request_id": "wr-next",
                 "instruction": "다음 장면으로 이어써줘.",
-                "current_position": {"draft_id": "d1", "version_id": "v1"},
+                "current_position": {"draft_id": draft_id, "version_id": "v1"},
                 "intent": "start_next_unit",
                 "next_unit": {"title": "다음 장면", "goal": "긴장 유지"},
             },
         )
         self.assertEqual(response.status_code, 200)
-        entry = scratch.list_for_draft(project_id, "d1")[0]
+        entry = scratch.list_for_draft(project_id, draft_id)[0]
         self.assertEqual(entry.intent, "start_next_unit")
         self.assertEqual(entry.next_unit, {"title": "다음 장면", "goal": "긴장 유지"})
         self.assertEqual(response.json()["intent"], "start_next_unit")

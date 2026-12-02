@@ -14,6 +14,7 @@ import {
   getDraft,
   getDraftVersion,
   getProject,
+  getSceneDraft,
   listDrafts,
   listDraftVersions,
   putSceneOrder,
@@ -119,6 +120,8 @@ export function DraftEditor() {
   const [analysisStatus, setAnalysisStatus] = useState<
     "idle" | "running" | "failed" | "complete"
   >("idle");
+  // 백그라운드 생성이 자동으로 연 다음 장면(초안 상태) — 바로 열 수 있게 링크를 준다.
+  const [autoOpenedSceneId, setAutoOpenedSceneId] = useState<string | null>(null);
   const [pendingReviewCount, setPendingReviewCount] = useState<number | null>(null);
   const [sourceNotice, setSourceNotice] = useState<string | null>(null);
   const [pendingSelection, setPendingSelection] = useState<{
@@ -150,8 +153,14 @@ export function DraftEditor() {
     acknowledge: acknowledgeGenerationJobs,
     dismissFailed: dismissGenerationJob,
     retry: retryGenerationJob,
+    // 오너 정책(2026-12-02): 같은 장에 이 장면 뒤의 활성 장면이 있으면 "다음 장면
+    // 시작"과 "다음 장면 만들기"를 화면에서 없앤다(서버도 409 로 막는다).
+    nextSceneExists: hasNextScene,
   } = useGenerationJobs(projectId ?? "", draftId ?? "", {
-    onSettled: () => setScratchRefresh((count) => count + 1),
+    onSettled: (job) => {
+      setScratchRefresh((count) => count + 1);
+      if (job.next_scene_draft_id) setAutoOpenedSceneId(job.next_scene_draft_id);
+    },
   });
 
   useEffect(() => {
@@ -173,14 +182,24 @@ export function DraftEditor() {
         const detail = latest === null
           ? null
           : await getDraftVersion(projectId, draftId, latest.id);
+        const seed = location.state as { draftId?: string; draftText?: string } | null;
+        const seedText = latest === null && seed?.draftId === nextDraft.id &&
+          typeof seed.draftText === "string" ? seed.draftText : null;
+        // 다음 장면 자동 생성(2026-12-02): version 이 없는 장면은 서버 보관 초안이
+        // 있으면 그것을 미저장 본문으로 연다. 저장된 version 이 있으면 정본이 우선이다.
+        const serverDraftText = latest === null && seedText === null
+          ? await getSceneDraft(projectId, draftId).then(
+            (found) => found.body ?? null,
+            () => null,
+          )
+          : null;
         if (!active) return;
 
         const nextText = detail?.snapshot.raw_text ?? "";
         setProject(nextProject);
         setDraft(nextDraft);
-        const seed = location.state as { draftId?: string; draftText?: string } | null;
-        const initialText = latest === null && seed?.draftId === nextDraft.id &&
-          typeof seed.draftText === "string" ? seed.draftText : null;
+        setAutoOpenedSceneId(null);
+        const initialText = seedText ?? serverDraftText;
         setRawText(initialText ?? nextText);
         setBaseline(nextText);
         setVersions(versions);
@@ -189,7 +208,11 @@ export function DraftEditor() {
         setVersionNumber(detail?.draft_version.version_number ?? null);
         setSourceNotice(null);
         setError(null);
-        setNotice(initialText === null ? null : "생성문을 새 장면의 초안으로 열었습니다. 검토한 뒤 저장하세요.");
+        setNotice(seedText !== null
+          ? "생성문을 새 장면의 초안으로 열었습니다. 검토한 뒤 저장하세요."
+          : serverDraftText !== null
+            ? "AI가 만든 다음 장면 초안입니다. 아직 저장되지 않았습니다. 검토한 뒤 저장하세요."
+            : null);
       })
       .catch((err: unknown) => {
         if (active) setError(describeApiError(err));
@@ -931,13 +954,26 @@ export function DraftEditor() {
                       onDismissFailed={dismissGenerationJob}
                       onRetryFailed={(jobId) => void retryGenerationJob(jobId)}
                     />
+                    {autoOpenedSceneId !== null && (
+                      <p className="auto-next-scene-notice" role="status">
+                        다음 장면을 초안 상태로 만들었습니다.{" "}
+                        <Link
+                          to={`/projects/${projectId}/drafts/${autoOpenedSceneId}`}
+                          onClick={(event) => {
+                            if (!allowNavigationAway()) event.preventDefault();
+                          }}
+                        >
+                          다음 장면 열기
+                        </Link>
+                      </p>
+                    )}
                     <ScratchRecovery
                       key={`scratch:${draftId}`}
                       projectId={projectId}
                       draftId={draftId}
                       refreshKey={scratchRefresh}
                       readOnly={readOnly}
-                      onCreateNextScene={createNextScene}
+                      onCreateNextScene={hasNextScene ? undefined : createNextScene}
                     />
                     <WritingPanel
                       key={`writing:${draftId}`}
@@ -949,7 +985,8 @@ export function DraftEditor() {
                       hasVersions={versions.length > 0}
                       readOnly={readOnly}
                       onAsyncJobStarted={trackGenerationJob}
-                      onCreateNextScene={createNextScene}
+                      onCreateNextScene={hasNextScene ? undefined : createNextScene}
+                      nextSceneExists={hasNextScene}
                     />
                   </div>
                   <div

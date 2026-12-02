@@ -1719,7 +1719,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
 
     - 다음 장면이 이미 있으면 start_next_unit 생성은 **유료 호출 전에** 409(under).
       다음 장면이 없거나 뒤가 보관 장면뿐이면 막지 않는다(over).
-    - GET .../generation-jobs?draft_id= 는 그 원고의 대기·실행 중 job 만 준다.
+    - GET .../writing/draft-state?draft_id= 는 대기·실행 중 job 과 다음 장면 존재를 준다.
     - GET .../drafts/{id}/scene-draft 는 version 이 없는 장면의 초안만 준다.
     """
 
@@ -1784,6 +1784,20 @@ class AutoNextSceneApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 202)
 
+    def test_draft_state_reports_whether_a_next_scene_exists(self):
+        client, core, _jobs, _provider, project_id, chapter, scene = self._setup()
+        url = f"/projects/{project_id}/writing/draft-state"
+
+        self.assertFalse(
+            client.get(url, params={"draft_id": scene.id}).json()["next_scene_exists"])
+        follower = core.create_scene(
+            project_id=project_id, chapter_id=chapter.id, title="장면 2")
+        self.assertTrue(
+            client.get(url, params={"draft_id": scene.id}).json()["next_scene_exists"])
+        # 마지막 장면 자신에게는 다음 장면이 없다.
+        self.assertFalse(
+            client.get(url, params={"draft_id": follower.id}).json()["next_scene_exists"])
+
     def test_active_job_list_returns_only_pending_and_running_for_the_draft(self):
         client, core, jobs, _provider, project_id, chapter, scene = self._setup()
         other = core.create_scene(
@@ -1804,11 +1818,11 @@ class AutoNextSceneApiTest(unittest.TestCase):
         _enqueue(other.id, "wr-other")
 
         response = client.get(
-            f"/projects/{project_id}/writing/generation-jobs",
+            f"/projects/{project_id}/writing/draft-state",
             params={"draft_id": scene.id})
 
         self.assertEqual(response.status_code, 200)
-        items = response.json()["items"]
+        items = response.json()["active_jobs"]
         self.assertEqual(
             {item["job_id"] for item in items}, {running.id, pending.id})
         self.assertNotIn(done.id, {item["job_id"] for item in items})
@@ -1819,7 +1833,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
         client, _core, _jobs, _provider, project_id, _chapter, _scene = (
             self._setup())
         response = client.get(
-            f"/projects/{project_id}/writing/generation-jobs",
+            f"/projects/{project_id}/writing/draft-state",
             params={"draft_id": "ghost"})
         self.assertEqual(response.status_code, 404)
 

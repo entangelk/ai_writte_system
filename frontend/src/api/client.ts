@@ -791,6 +791,32 @@ export function getGenerationJob(
   );
 }
 
+// 오너 2026-12-02: 장면을 열 때 이어쓰기 화면이 알아야 하는 서버 상태 — 대기·실행
+// 중인 생성 job(재진입해도 "생성 중"이 보이게)과 같은 장에 다음 장면이 이미 있는지.
+export type WritingDraftState = components["schemas"]["WritingDraftStatePayload"];
+
+export function getWritingDraftState(
+  projectId: string,
+  draftId: string,
+): Promise<WritingDraftState> {
+  return request(
+    `/projects/${projectId}/writing/draft-state?draft_id=${encodeURIComponent(draftId)}`,
+  );
+}
+
+// 다음 장면 자동 생성(오너 2026-12-02): 워커가 연 장면의 서버 보관 초안. version 이
+// 있는 장면이거나 초안이 없으면 body 가 null 이다.
+export type SceneDraft = components["schemas"]["SceneDraftPayload"];
+
+export function getSceneDraft(
+  projectId: string,
+  draftId: string,
+): Promise<SceneDraft> {
+  return request(
+    `/projects/${encodeURIComponent(projectId)}/drafts/${encodeURIComponent(draftId)}/scene-draft`,
+  );
+}
+
 // 재시도 슬라이스 (D4=A): reset a FAILED generation job to PENDING so the worker
 // re-claims and re-runs it. Returns the reset job (status pending). 409 if the
 // job is not failed, 404 if unknown/wrong project.

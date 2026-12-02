@@ -2295,8 +2295,10 @@ class CombinedBoundaryMatrixTest(unittest.TestCase):
         # 정본 기억 수동 수정 PUT(2026-10-06)이 project tier 에 1경로를 더해
         # 78/109 가 됐다 — memory 라우터의 첫 쓰기 경로다. 같은 날 병합 POST 가
         # 79/110 을 만들었다.
-        self.assertEqual(len(by_tier["project"]), 79)
-        self.assertEqual(len(tiers), 110)
+        # 다음 장면 자동 생성(2026-12-02)이 읽기 GET 2경로(이어쓰기 상태·장면 초안)를
+        # project tier 에 더해 81/112 가 됐다 — 읽기 전용이라 grant 도 통과한다.
+        self.assertEqual(len(by_tier["project"]), 81)
+        self.assertEqual(len(tiers), 112)
         # A project tier derived from dependencies must coincide with the path
         # shape; the reverse direction is locked by ProjectAuthorizationTest.
         for path, method in by_tier["project"]:

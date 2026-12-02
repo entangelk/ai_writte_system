@@ -838,6 +838,28 @@ describe("WritingPanel — 후보를 꺼내는 길 (오너 2026-09-08: 채택 �
     expect(generated.next_unit).toEqual({ title: "성 안", goal: "반전을 심는다" });
   });
 
+  it("removes the next-scene option and sends append when a next scene already exists", async () => {
+    // 오너 정책(2026-12-02). Under-strict: 선택지가 없다. Over-strict: 숨은 선택이
+    // 요청에 실려 나가지 않는다 — 선택해 둔 뒤 다음 장면이 생겨도 append 로 보낸다.
+    const fetchMock = mockFetch({ body: candidate }, { body: gatePass });
+    const { rerender } = renderPanel();
+    await userEvent.click(screen.getByLabelText("같은 장의 다음 장면 시작"));
+    await userEvent.type(screen.getByLabelText("새 장면 제목"), "성 안");
+    rerender(
+      <WritingPanel
+        projectId="p1" draftId="d1" latestVersionId="v3" onLatest dirty={false}
+        hasVersions readOnly={false} nextSceneExists
+      />,
+    );
+    expect(screen.queryByLabelText("같은 장의 다음 장면 시작")).toBeNull();
+    expect(screen.queryByLabelText("새 장면 제목")).toBeNull();
+    await generateAndGate(fetchMock);
+
+    const generated = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(generated.intent).toBe("append_current");
+    expect(generated.next_unit).toBeNull();
+  });
+
   it("blocks generation when starting the next unit without a title", async () => {
     const fetchMock = mockFetch();
     renderPanel();

@@ -36,6 +36,11 @@ function httpResponse(status: number, body: unknown) {
 // Maps a polled job_id to the payload the server currently reports for it. The
 // test mutates `state` to advance a job from pending → succeeded/failed between
 // ticks; a jobId not in `state` is served as a rejected fetch (transient error).
+// The entry read of /writing/draft-state (2026-12-02) is served OUTSIDE the
+// recorded mock, so the poll counts below keep describing polling only. Tests of
+// the entry read itself set `draftState` before rendering.
+let draftState: unknown = { draft_id: "d1", active_jobs: [], next_scene_exists: false };
+
 function stubJobFetch(state: Map<string, { status?: number; body: unknown }>) {
   const fetchMock = vi.fn((url: string) => {
     const match = /generation-jobs\/([^/?]+)/.exec(url);
@@ -44,7 +49,12 @@ function stubJobFetch(state: Map<string, { status?: number; body: unknown }>) {
     if (entry === undefined) return Promise.reject(new Error("network"));
     return Promise.resolve(httpResponse(entry.status ?? 200, entry.body));
   });
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.includes("/writing/draft-state")) {
+      return Promise.resolve(httpResponse(200, draftState));
+    }
+    return fetchMock(url);
+  });
   return fetchMock;
 }
 
@@ -63,6 +73,61 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  draftState = { draft_id: "d1", active_jobs: [], next_scene_exists: false };
+});
+
+describe("useGenerationJobs — entry read of the draft's writing state (2026-12-02)", () => {
+  it("re-tracks a job still running on the server and follows it to the end", async () => {
+    // Under-strict: 나갔다 들어와도 생성 중이 보여야 한다(오너 관측 2026-12-02).
+    // Over-strict: 서버가 준 job 은 한 번만 들어가고 끝나면 빠진다.
+    draftState = {
+      draft_id: "d1",
+      active_jobs: [job({ status: "running" })],
+      next_scene_exists: false,
+    };
+    const state = new Map([["wgj-1", { body: job({ status: "running" }) }]]);
+    stubJobFetch(state);
+    const onSettled = vi.fn();
+    const { result } = renderHook(() =>
+      useGenerationJobs("p1", "d1", { onSettled }),
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.activeJobs.map((entry) => entry.job_id)).toEqual(["wgj-1"]);
+
+    state.set("wgj-1", { body: job({ status: "succeeded", result_scratch_id: "s1" }) });
+    await tick();
+    expect(result.current.activeJobs).toHaveLength(0);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports whether a next scene exists, and flips it when a job opened one", async () => {
+    draftState = { draft_id: "d1", active_jobs: [], next_scene_exists: true };
+    stubJobFetch(new Map());
+    const first = renderHook(() => useGenerationJobs("p1", "d1", {}));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(first.result.current.nextSceneExists).toBe(true);
+    first.unmount();
+
+    draftState = { draft_id: "d1", active_jobs: [], next_scene_exists: false };
+    const state = new Map([["wgj-1", { body: job({ status: "running" }) }]]);
+    stubJobFetch(state);
+    const { result } = renderHook(() => useGenerationJobs("p1", "d1", {}));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.nextSceneExists).toBe(false);
+    act(() => result.current.track(job({ status: "pending" })));
+    state.set("wgj-1", {
+      body: job({ status: "succeeded", result_scratch_id: "s1", next_scene_draft_id: "d2" }),
+    });
+    await tick();
+    expect(result.current.nextSceneExists).toBe(true);
+  });
 });
 
 describe("useGenerationJobs — 5s polling while active (증분 3 D6)", () => {

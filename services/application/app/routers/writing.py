@@ -44,7 +44,6 @@ from services.application.app.core_sot.service import (
     NotFound,
 )
 from services.application.app.observability.llm_call_audit import gate_quality_score
-from ..api.errors import _ERROR
 from services.application.app.observability.llm_call_scope import (
     llm_call_scope,
     reclassify_planner_parse_error,
@@ -70,7 +69,7 @@ from services.application.app.writing.http_models import (
     WritingCandidatePayload,
     WritingContextBudgetPayload,
     WritingGatePayload,
-    WritingGenerationJobListPayload,
+    WritingDraftStatePayload,
     WritingGenerationJobPayload,
     WritingReviseGateResponse,
 )
@@ -132,6 +131,7 @@ from ..api.errors import (
     _BILLABLE_400_404_502_504_CONFIG,
     _ERRORS_404,
     _ERRORS_404_409,
+    _ERRORS_404_MIGRATION,
     _ERRORS_JOB_RETRY,
     _billable,
     _owned,
@@ -312,10 +312,7 @@ def register_writing(
     @app.post("/projects/{project_id}/writing/generate",
               response_model=WritingCandidatePayload,
               responses=_owned({**GENERATE_ASYNC_RESPONSES,
-                                **_BILLABLE_400_404_502_504_CONFIG,
-                                # 오너 정책 2026-12-02: 다음 장면이 이미 있으면
-                                # 이전 장면에서 다음 장면을 만들 수 없다.
-                                409: _ERROR}),
+                                **_BILLABLE_400_404_502_504_CONFIG}),
               dependencies=_REQUIRE_PROJECT_OWNER_BILLABLE)
     async def writing_generate_endpoint(
         project_id: str, body: WritingGenerateRequest, request: Request
@@ -537,28 +534,36 @@ def register_writing(
                 pass
         return _writing_candidate_payload(candidate)
 
-    @app.get("/projects/{project_id}/writing/generation-jobs",
-             response_model=WritingGenerationJobListPayload,
-             responses=_owned(_ERRORS_404),
+    @app.get("/projects/{project_id}/writing/draft-state",
+             response_model=WritingDraftStatePayload,
+             responses=_owned(_ERRORS_404_MIGRATION),
              dependencies=_REQUIRE_PROJECT_OWNER)
-    async def list_active_writing_generation_jobs(
+    async def get_writing_draft_state(
         project_id: str, draft_id: str,
     ) -> dict[str, object]:
-        # 오너 2026-12-02: 화면에 다시 들어왔을 때 생성 중인지 확인할 수 있어야
-        # 한다. 종전에는 진행 표시가 그 세션의 메모리에만 있어서, 나갔다 들어오면
-        # 생성 중인 job 이 화면에서 사라졌다. **대기·실행 중인 job 만** 돌려준다 —
-        # 끝난 job 의 결과는 scratch 패드가 이미 다시 보여 준다.
+        # 오너 2026-12-02. 한 원고(장면)를 열 때 이어쓰기 화면이 알아야 하는 서버
+        # 상태 둘을 한 번에 준다.
+        # ① active_jobs — 대기·실행 중인 생성 job. 종전에는 진행 표시가 생성 버튼을
+        #    누른 세션의 메모리에만 있어서, 나갔다 들어오면 생성 중인 job 이 화면에서
+        #    사라졌다. 끝난 job 의 결과는 scratch 패드가 이미 다시 보여 준다.
+        # ② next_scene_exists — 같은 장에 이 장면 뒤의 활성 장면이 있는가. 있으면
+        #    "다음 장면 시작"을 화면에서 없앤다(생성 endpoint 의 409 와 같은 판정).
         try:
             _require_project_exists(project_id)
-            core_sot.get_draft(project_id=project_id, draft_id=draft_id)
+            next_scene_exists = core_sot.has_next_scene(
+                project_id=project_id, draft_id=draft_id)
         except NotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except DraftOrderIntegrityError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return {
-            "items": [
+            "draft_id": draft_id,
+            "active_jobs": [
                 _writing_generation_job_payload(job)
                 for job in writing_generation_jobs.list_active_for_draft(
                     project_id, draft_id)
             ],
+            "next_scene_exists": next_scene_exists,
         }
 
     @app.get("/projects/{project_id}/writing/generation-jobs/{job_id}",

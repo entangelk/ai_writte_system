@@ -1180,6 +1180,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/drafts/{draft_id}/scene-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Scene Draft */
+        get: operations["get_scene_draft_projects__project_id__drafts__draft_id__scene_draft_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/drafts/{draft_id}/versions": {
         parameters: {
             query?: never;
@@ -1266,6 +1283,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/memory/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge Memory */
+        post: operations["merge_memory_projects__project_id__memory_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/memory/{memory_id}": {
         parameters: {
             query?: never;
@@ -1275,7 +1309,8 @@ export interface paths {
         };
         /** Get Memory */
         get: operations["get_memory_projects__project_id__memory__memory_id__get"];
-        put?: never;
+        /** Edit Memory */
+        put: operations["edit_memory_projects__project_id__memory__memory_id__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1412,6 +1447,23 @@ export interface paths {
         };
         /** Get Writing Context Budget */
         get: operations["get_writing_context_budget_projects__project_id__writing_budget_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/writing/draft-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Writing Draft State */
+        get: operations["get_writing_draft_state_projects__project_id__writing_draft_state_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2221,6 +2273,17 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** EditMemoryRequest */
+        EditMemoryRequest: {
+            /** Base Version */
+            base_version: number;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+        };
         /** ErrorDetailResponse */
         ErrorDetailResponse: {
             /** Detail */
@@ -2289,6 +2352,23 @@ export interface components {
          * @enum {string}
          */
         MemoryHintType: "event" | "character_fact" | "location_fact" | "relation" | "foreshadowing" | "timeline_fact" | "style_signal";
+        /** MergeMemoryRequest */
+        MergeMemoryRequest: {
+            /** Absorbed Memory Id */
+            absorbed_memory_id: string;
+            /** Base Absorbed Version */
+            base_absorbed_version: number;
+            /** Base Survivor Version */
+            base_survivor_version: number;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Survivor Memory Id */
+            survivor_memory_id: string;
+        };
         /**
          * MyQuotaResponse
          * @description 회원이 보는 자기 사용량 (Slice 8.4 W5=B, operation 76).
@@ -2672,6 +2752,22 @@ export interface components {
             start_offset: number;
         };
         /**
+         * SceneDraftPayload
+         * @description 자동으로 열린 다음 장면의 서버 보관 AI 초안(오너 2026-12-02).
+         *
+         *     ``body is None`` 은 **초안 없음**이다 — 초안이 없었거나, 장면에 이미 저장된
+         *     version 이 있어 정본이 우선하는 경우다. 초안은 version 이 아니므로 내보내기·
+         *     분석·다음 생성 문맥에 들어가지 않는다.
+         */
+        SceneDraftPayload: {
+            /** Body */
+            body: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Draft Id */
+            draft_id: string;
+        };
+        /**
          * SceneNoteListItemPayload
          * @description 메모 목록 한 행. **본문 전문은 싣지 않는다.**
          *
@@ -2957,6 +3053,15 @@ export interface components {
             /** Short */
             short: number;
         };
+        /** WritingDraftStatePayload */
+        WritingDraftStatePayload: {
+            /** Active Jobs */
+            active_jobs: components["schemas"]["WritingGenerationJobPayload"][];
+            /** Draft Id */
+            draft_id: string;
+            /** Next Scene Exists */
+            next_scene_exists: boolean;
+        };
         /**
          * WritingGateDecision
          * @enum {string}
@@ -3078,6 +3183,8 @@ export interface components {
             failure_reason?: string | null;
             /** Job Id */
             job_id: string;
+            /** Next Scene Draft Id */
+            next_scene_draft_id?: string | null;
             /** Output Length */
             output_length: string;
             /** Project Id */
@@ -8918,6 +9025,74 @@ export interface operations {
             };
         };
     };
+    get_scene_draft_projects__project_id__drafts__draft_id__scene_draft_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneDraftPayload"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The canonical store is unreachable or failing. Recover it and retry the same request; the request itself needs no change. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+        };
+    };
     list_draft_versions_projects__project_id__drafts__draft_id__versions_get: {
         parameters: {
             query?: never;
@@ -9374,6 +9549,97 @@ export interface operations {
             };
         };
     };
+    merge_memory_projects__project_id__memory_merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeMemoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The canonical store is unreachable or failing. Recover it and retry the same request; the request itself needs no change. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+        };
+    };
     get_memory_projects__project_id__memory__memory_id__get: {
         parameters: {
             query?: never;
@@ -9417,6 +9683,98 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The canonical store is unreachable or failing. Recover it and retry the same request; the request itself needs no change. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+        };
+    };
+    edit_memory_projects__project_id__memory__memory_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditMemoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10144,6 +10502,75 @@ export interface operations {
                 };
             };
             /** @description The canonical store is unreachable or failing. Recover it and retry the same request; the request itself needs no change. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+        };
+    };
+    get_writing_draft_state_projects__project_id__writing_draft_state_get: {
+        parameters: {
+            query: {
+                draft_id: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WritingDraftStatePayload"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Stored draft metadata predates the ordered-unit invariant (or is corrupt). Run scripts/migrate_ordered_units.py; retrying the request alone cannot succeed. The canonical store may also be unreachable or failing; in that case recover it and retry the same request unchanged. */
             503: {
                 headers: {
                     [name: string]: unknown;
