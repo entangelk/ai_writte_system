@@ -20,6 +20,7 @@ _VARS = (
     "LLAMA_API_FORMAT",
     "LLAMA_API_KEYS",
     "LLAMA_MODELS",
+    "LLAMA_NO_THINKING_MODELS",
     "LLAMA_DEFAULT_MODEL",
     "LLAMA_KEY_RPM",
     "LLAMA_TIMEOUT_SECONDS",
@@ -156,6 +157,23 @@ class BuildProviderEnvTests(unittest.IsolatedAsyncioTestCase):
         os.environ["LLAMA_API_FORMAT"] = "llamacpp"
         provider, _, _ = self._build()
         self.assertIs(provider._llama_extras, True)
+
+    async def test_no_thinking_models_reach_every_slot_and_default_to_none(self):
+        # 오너 체인 재편(2026-12-02). Under-strict: env 목록이 각 키 슬롯 provider 에
+        # 닿아야 한다. Over-strict: 미설정이면 빈 집합 — 어떤 모델에도 싣지 않는다.
+        os.environ["LLAMA_API_KEYS"] = "k1,k2"
+        os.environ["LLAMA_MODELS"] = "gemini-4-hydrogen,gemma-4-31b-it"
+
+        provider, _, _ = self._build()
+        self.assertEqual(
+            [p._no_thinking_models for p in provider._providers],
+            [frozenset(), frozenset()])
+
+        os.environ["LLAMA_NO_THINKING_MODELS"] = "gemini-4-hydrogen, gemini-3.8-flash"
+        provider, _, _ = self._build()
+        self.assertEqual(
+            [p._no_thinking_models for p in provider._providers],
+            [frozenset({"gemini-4-hydrogen", "gemini-3.8-flash"})] * 2)
 
     async def test_an_unknown_api_format_fails_fast(self):
         # 오타(`openAI`·`open-ai`)가 조용히 llamacpp 로 떨어지면 "설정했는데 왜 안

@@ -112,6 +112,10 @@ def _build_provider() -> tuple[LLMProvider, list[HttpxJsonTransport], str]:
     if not keys:
         keys = [None]
     models = parse_env_list(os.environ.get("LLAMA_MODELS")) or [default_model]
+    # 생각을 끌 모델(오너 체인 재편 2026-12-02) — 명시한 모델에만 reasoning_effort=none.
+    no_thinking_models = frozenset(
+        parse_env_list(os.environ.get("LLAMA_NO_THINKING_MODELS"))
+    )
     rpm = _env_float("LLAMA_KEY_RPM", 30.0)
     if rpm < 1:
         # 빈 값은 compose 콜론 표기가 기본 30으로 메우지만, 명시적으로 0을 적은 것은
@@ -135,6 +139,7 @@ def _build_provider() -> tuple[LLMProvider, list[HttpxJsonTransport], str]:
             provider_name=provider_name,
             chat_path=chat_path,
             llama_extras=llama_extras,
+            no_thinking_models=no_thinking_models,
         )
         return provider, [transport], base_url
 
@@ -148,6 +153,7 @@ def _build_provider() -> tuple[LLMProvider, list[HttpxJsonTransport], str]:
                 provider_name=provider_name,
                 chat_path=chat_path,
                 llama_extras=llama_extras,
+                no_thinking_models=no_thinking_models,
             )
             for transport in transports
         ],

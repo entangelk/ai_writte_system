@@ -144,6 +144,52 @@ class LlamaCppProviderTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.content, "")
 
+    async def test_a_missing_or_null_content_is_an_empty_answer_not_a_format_error(self):
+        # gemini-4-hydrogen 실측(2026-12-02): 생각이 출력 상한을 다 먹으면 message 에
+        # content 가 없다(finish=length). Under-strict: 형식 오류로 두면 폴백 없이
+        # 즉시 실패해 체인 전체가 죽는다 — 빈 답이어야 다음 모델로 넘어간다.
+        for message in ({"role": "assistant"}, {"role": "assistant", "content": None}):
+            with self.subTest(message=message):
+                transport = FakeJsonTransport([JsonResponse(status_code=200, body={
+                    "model": "gemini-4-hydrogen",
+                    "choices": [{"message": message, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 44, "completion_tokens": 0},
+                })])
+                provider = LlamaCppProvider(
+                    transport=transport, default_model="gemini-4-hydrogen",
+                    default_thinking=False, provider_name="google",
+                    llama_extras=False,
+                )
+                result = await provider.generate(_request())
+                self.assertEqual(result.content, "")
+                self.assertEqual(result.finish_reason, "length")
+
+    async def test_reasoning_is_switched_off_only_for_listed_models(self):
+        # 오너 체인 재편(2026-12-02). Under-strict: 목록의 생각 모델에 thinking=False
+        # 요청이 가면 reasoning_effort=none 이 실린다. Over-strict: 목록 밖 모델(gemma 는
+        # 이 필드를 400 으로 거부)·thinking=True 요청·llama.cpp 형식에는 싣지 않는다.
+        def _sent(model, *, thinking=False, llama_extras=False):
+            transport = FakeJsonTransport([_valid_response()])
+            provider = LlamaCppProvider(
+                transport=transport, default_model=model, default_thinking=False,
+                provider_name="google", llama_extras=llama_extras,
+                no_thinking_models=frozenset({"gemini-4-hydrogen"}),
+            )
+            return transport, provider.generate(_request(thinking=thinking))
+
+        transport, call = _sent("gemini-4-hydrogen")
+        await call
+        self.assertEqual(transport.requests[0][1]["reasoning_effort"], "none")
+        for model, thinking, extras in (
+            ("gemma-4-31b-it", False, False),
+            ("gemini-4-hydrogen", True, False),
+            ("gemini-4-hydrogen", False, True),
+        ):
+            with self.subTest(model=model, thinking=thinking, llama_extras=extras):
+                transport, call = _sent(model, thinking=thinking, llama_extras=extras)
+                await call
+                self.assertNotIn("reasoning_effort", transport.requests[0][1])
+
     async def test_the_llamacpp_format_does_not_strip_anything(self):
         # over-strict: 걷어내기는 openai 형식의 몫이다 — llama.cpp 에서 thinking=True 로
         # 얻은 content 를 게이트웨이가 임의로 고치면 안 된다.
@@ -234,8 +280,10 @@ class LlamaCppProviderTests(unittest.IsolatedAsyncioTestCase):
                 status_code=200,
                 body={
                     "model": "gemma-live",
+                    # 2026-12-02: null/부재 content 는 이제 **빈 답**이다(생각 모델이
+                    # 상한을 다 쓴 모양 — 아래 별도 셀). 문자열이 아닌 값은 여전히 형식 오류.
                     "choices": [
-                        {"message": {"content": None}, "finish_reason": "stop"}
+                        {"message": {"content": 42}, "finish_reason": "stop"}
                     ],
                 },
             ),

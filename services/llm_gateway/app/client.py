@@ -36,6 +36,7 @@ class LlamaCppProvider:
         provider_name: str,
         chat_path: str = "/v1/chat/completions",
         llama_extras: bool = True,
+        no_thinking_models: frozenset[str] = frozenset(),
     ) -> None:
         # `chat_path` 는 기본(llama.cpp·OpenAI·OpenRouter 의 /v1/chat/completions)에서
         # 벗어나는 벤더를 위한 자리다 — 구글 Gemini API 의 OpenAI 호환 루트는
@@ -51,6 +52,13 @@ class LlamaCppProvider:
         self._provider_name = provider_name
         self._chat_path = chat_path
         self._llama_extras = llama_extras
+        # 생각(reasoning) 모델 중 생각을 끌 수 있는 것들(오너 체인 재편 2026-12-02,
+        # env `LLAMA_NO_THINKING_MODELS`). OpenAI 호환 형식에서 thinking=False 인 요청이
+        # 이 모델로 가면 `reasoning_effort: "none"` 을 싣는다. 끄지 않으면 생각이 출력
+        # 상한을 다 먹어 `content` 없이 끝난다(gemini-4-hydrogen 실측: max_tokens 16 →
+        # content 부재·finish=length). **명시한 모델에만** 싣는다 — gemma 는 이 필드를
+        # 400 으로 거부하고(2026-08-22 실측), 400 은 폴백 없이 즉시 실패다.
+        self._no_thinking_models = no_thinking_models
         # 창(`n_ctx`)은 서버 기동 설정이라 호출마다 바뀌지 않는다 → 한 번만 조회해 캐시한다.
         # `_window_probed`는 "조회에 실패해 None을 얻음"과 "아직 조회 안 함"을 구분한다 —
         # 그래야 **실패를 매 호출 재시도하지 않는다**(죽은 서버에 왕복을 쌓지 않는다).
@@ -103,6 +111,12 @@ class LlamaCppProvider:
             # OpenAI 호환 서버는 모르는 필드를 400 으로 거부한다(구글 실측). thinking
             # 토글은 llama.cpp 의 스위치다 — 이 형식에서는 표현 수단이 없다.
             payload.pop("chat_template_kwargs", None)
+            thinking = (
+                request.thinking if request.thinking is not None
+                else self._default_thinking
+            )
+            if not thinking and payload.get("model") in self._no_thinking_models:
+                payload["reasoning_effort"] = "none"
         # 넘는 요청은 **모델을 부르지 않고** 여기서 거부한다(K-3). 비용이 이유다.
         await self._reject_if_window_exceeded(payload)
         try:
@@ -292,7 +306,12 @@ class LlamaCppProvider:
 
             choice = _mapping(choices[0])
             message = _mapping(choice["message"])
-            content = _string(message["content"])
+            # 생각 모델이 출력 상한을 생각에 다 쓰면 `content` 가 아예 없거나 null 이다
+            # (gemini-4-hydrogen 실측 2026-12-02). 형식 오류(INVALID_RESPONSE — 폴백 없이
+            # 즉시 실패)가 아니라 **빈 답**으로 본다: 폴백 체인이 다음 모델로 넘어가고
+            # (fallback.py), 모두 비면 앱이 빈 본문으로 분류한다.
+            raw_content = message.get("content")
+            content = "" if raw_content is None else _string(raw_content)
             if not self._llama_extras:
                 # OpenAI 호환 형식에는 thinking 을 끄는 스위치가 없다(구글은 이 모델에
                 # reasoning_effort 도 400 으로 거부한다 — 실측 2026-08-22). llama.cpp 의

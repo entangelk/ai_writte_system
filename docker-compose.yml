@@ -230,6 +230,9 @@ services:
       # counter parses floats, so an empty value must fall back to 30 (colon).
       LLAMA_API_KEYS: "${LLAMA_API_KEYS-}"
       LLAMA_MODELS: "${LLAMA_MODELS-}"
+      # Thinking models whose reasoning is switched off (reasoning_effort=none)
+      # on thinking=False requests (owner 2026-12-02). Explicit list only.
+      LLAMA_NO_THINKING_MODELS: "${LLAMA_NO_THINKING_MODELS-}"
       LLAMA_KEY_RPM: "${LLAMA_KEY_RPM:-30}"
     ports:
       # Loopback-only (D8-7 G1=C). The gateway is an internal boundary: the app
