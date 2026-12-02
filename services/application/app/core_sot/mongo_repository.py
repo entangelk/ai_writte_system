@@ -37,6 +37,7 @@ from services.application.app.core_sot.models import (
     DraftVersion,
     Project,
     ProjectBriefVersion,
+    SceneDraft,
     SceneNote,
     SourceBlock,
     SourceRef,
@@ -81,6 +82,7 @@ class MongoCoreSotRepository:
         self._source_refs = self._db["source_refs"]
         self._writing_accept_receipts = self._db["writing_accept_receipts"]
         self._scene_notes = self._db["scene_notes"]
+        self._scene_drafts = self._db["scene_drafts"]
         self.ensure_indexes()
 
     @classmethod
@@ -148,6 +150,18 @@ class MongoCoreSotRepository:
                 [("project_id", ASCENDING), ("draft_id", ASCENDING)],
                 unique=True,
                 name="uniq_scene_note",
+            )
+            # 장면 AI 초안: Scene 당 한 건, 그리고 생성 요청 하나가 장면 하나만 연다
+            # (재차지된 job 이 두 번째 장면을 만들지 못하게 하는 경계).
+            self._scene_drafts.create_index(
+                [("project_id", ASCENDING), ("draft_id", ASCENDING)],
+                unique=True,
+                name="uniq_scene_draft",
+            )
+            self._scene_drafts.create_index(
+                [("project_id", ASCENDING), ("source_request_id", ASCENDING)],
+                unique=True,
+                name="uniq_scene_draft_request",
             )
         except OperationFailure as exc:
             raise MongoRepositorySetupError(
@@ -221,6 +235,7 @@ class MongoCoreSotRepository:
             {"project_id": project_id}, session=session
         )
         self._scene_notes.delete_many({"project_id": project_id}, session=session)
+        self._scene_drafts.delete_many({"project_id": project_id}, session=session)
         self._project_briefs.delete_many({"project_id": project_id}, session=session)
         self._projects.delete_one({"_id": project_id}, session=session)
 
@@ -285,6 +300,9 @@ class MongoCoreSotRepository:
             {"project_id": project_id, "draft_id": draft_id}, session=session
         )
         self._scene_notes.delete_many(
+            {"project_id": project_id, "draft_id": draft_id}, session=session
+        )
+        self._scene_drafts.delete_many(
             {"project_id": project_id, "draft_id": draft_id}, session=session
         )
         self._drafts.delete_one(
@@ -544,6 +562,75 @@ class MongoCoreSotRepository:
             _to_scene_note(doc)
             for doc in self._scene_notes.find({"project_id": project_id})
         )
+
+    def get_scene_draft(self, project_id: str, draft_id: str) -> SceneDraft | None:
+        doc = self._scene_drafts.find_one(
+            {"project_id": project_id, "draft_id": draft_id}
+        )
+        return None if doc is None else _to_scene_draft(doc)
+
+    def find_scene_draft_by_request(
+        self, project_id: str, request_id: str
+    ) -> SceneDraft | None:
+        doc = self._scene_drafts.find_one(
+            {"project_id": project_id, "source_request_id": request_id}
+        )
+        return None if doc is None else _to_scene_draft(doc)
+
+    def put_scene_draft(self, scene_draft: SceneDraft) -> None:
+        self._scene_drafts.replace_one(
+            {"project_id": scene_draft.project_id, "draft_id": scene_draft.draft_id},
+            _scene_draft_doc(scene_draft),
+            upsert=True,
+        )
+
+    def record_next_scene_draft(
+        self,
+        *,
+        shifted_drafts: tuple[Draft, ...],
+        new_draft: Draft,
+        scene_draft: SceneDraft,
+    ) -> None:
+        if self._use_transactions:
+            with self._client.start_session() as session:
+                with session.start_transaction():
+                    self._next_scene_draft(
+                        shifted_drafts, new_draft, scene_draft, session=session)
+            return
+        # Single-writer fallback: same before-image restore as start_next_unit.
+        before = tuple(self._drafts.find({"project_id": new_draft.project_id}))
+        try:
+            self._next_scene_draft(
+                shifted_drafts, new_draft, scene_draft, session=None)
+        except Exception:
+            self._drafts.delete_many({"project_id": new_draft.project_id})
+            if before:
+                self._drafts.insert_many(before)
+            self._scene_drafts.delete_many(
+                {"project_id": scene_draft.project_id,
+                 "draft_id": scene_draft.draft_id})
+            raise
+
+    def _next_scene_draft(
+        self, shifted_drafts, new_draft, scene_draft, *, session
+    ) -> None:
+        # Same parking dance as _start_next_unit so the unique position index
+        # never sees two Scenes on one slot mid-write.
+        for draft in shifted_drafts:
+            self._drafts.update_one(
+                {"_id": draft.id, "project_id": draft.project_id},
+                {"$set": {"position": -draft.position}},
+                session=session,
+            )
+        self._drafts.insert_one(_draft_doc(new_draft), session=session)
+        for draft in shifted_drafts:
+            self._drafts.update_one(
+                {"_id": draft.id, "project_id": draft.project_id},
+                {"$set": {"position": draft.position}},
+                session=session,
+            )
+        self._scene_drafts.insert_one(
+            _scene_draft_doc(scene_draft), session=session)
 
     def version_count(self, draft_id: str) -> int:
         return self._versions.count_documents({"draft_id": draft_id})
@@ -907,6 +994,26 @@ def _to_scene_note(doc: dict) -> SceneNote:
         draft_id=doc["draft_id"],
         body=doc["body"],
         updated_at=_aware(doc["updated_at"]),
+    )
+
+
+def _scene_draft_doc(scene_draft: SceneDraft) -> dict:
+    return {
+        "project_id": scene_draft.project_id,
+        "draft_id": scene_draft.draft_id,
+        "body": scene_draft.body,
+        "source_request_id": scene_draft.source_request_id,
+        "created_at": scene_draft.created_at,
+    }
+
+
+def _to_scene_draft(doc: dict) -> SceneDraft:
+    return SceneDraft(
+        project_id=doc["project_id"],
+        draft_id=doc["draft_id"],
+        body=doc["body"],
+        source_request_id=doc["source_request_id"],
+        created_at=_aware(doc["created_at"]),
     )
 
 

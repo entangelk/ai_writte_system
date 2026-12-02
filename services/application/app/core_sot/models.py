@@ -115,6 +115,27 @@ class SceneNote:
 
 
 @dataclass(frozen=True, slots=True)
+class SceneDraft:
+    """A Scene's server-held, unsaved AI draft (다음 장면 자동 생성, 2026-12-02).
+
+    The generation worker opens the next Scene on its own, but a version would
+    make unreviewed AI text canonical (it would feed the next generation's
+    context, exports and analysis). So the generated text lands here instead:
+    **not** a ``draft_version``, never exported, never in a prompt. The editor
+    shows it as an unsaved draft only while the Scene has no version; the first
+    ordinary save makes the version canonical and this row is ignored from then.
+    Identity is ``(project_id, draft_id)``; ``source_request_id`` is the
+    generate request that produced it, so a reclaimed job reuses its Scene.
+    """
+
+    project_id: str
+    draft_id: str
+    body: str
+    source_request_id: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class SceneNoteListItem:
     """One row of the project-wide note list (장면 메모 Slice 1).
 

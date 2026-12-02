@@ -45,6 +45,7 @@ def _repo_with_indexes(*, fail_on_name: str | None = None):
     repo._writing_accept_receipts = _FakeCollection(fail_on_name=fail_on_name)
     repo._chapters = _FakeCollection(fail_on_name=fail_on_name)
     repo._scene_notes = _FakeCollection(fail_on_name=fail_on_name)
+    repo._scene_drafts = _FakeCollection(fail_on_name=fail_on_name)
     return repo
 
 
@@ -153,6 +154,20 @@ class MongoIndexSetupTests(unittest.TestCase):
                     [("project_id", 1), ("draft_id", 1)],
                     {"unique": True, "name": "uniq_scene_note"},
                 )
+            ],
+        )
+        # 다음 장면 자동 생성(2026-12-02): Scene 당 초안 한 건 · 요청 하나당 장면 하나.
+        self.assertEqual(
+            repo._scene_drafts.calls,
+            [
+                (
+                    [("project_id", 1), ("draft_id", 1)],
+                    {"unique": True, "name": "uniq_scene_draft"},
+                ),
+                (
+                    [("project_id", 1), ("source_request_id", 1)],
+                    {"unique": True, "name": "uniq_scene_draft_request"},
+                ),
             ],
         )
 

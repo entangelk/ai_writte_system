@@ -248,6 +248,37 @@ class _MongoContractMixin:
         )
         return project, chapter, scene
 
+    def test_next_scene_draft_round_trips_and_purges_with_its_scene(self):
+        """다음 장면 자동 생성(2026-12-02): 장면+초안이 함께 생기고 함께 지워진다."""
+
+        project, chapter, scene = self._scene(project_name="AutoNext")
+        follower = self.service.create_scene(
+            project_id=project.id, chapter_id=chapter.id, title="보관된 장면")
+        self.service.archive_draft(project_id=project.id, draft_id=follower.id)
+
+        opened = self.service.open_next_scene_draft(
+            project_id=project.id, current_draft_id=scene.id,
+            title="장면 2", body="생성문", request_id="req-auto")
+        again = self.service.open_next_scene_draft(
+            project_id=project.id, current_draft_id=scene.id,
+            title="장면 2", body="재차지", request_id="req-auto")
+
+        self.assertEqual(again.id, opened.id)
+        self.assertEqual(
+            [s.id for s in self.service.list_scenes(
+                project_id=project.id, chapter_id=chapter.id)],
+            [scene.id, opened.id, follower.id],
+        )
+        stored = self.service.get_scene_draft(
+            project_id=project.id, draft_id=opened.id)
+        self.assertEqual(stored.body, "재차지")
+        self.assertIsNotNone(stored.created_at.tzinfo)
+
+        self.service.archive_draft(project_id=project.id, draft_id=opened.id)
+        self.service.purge_draft(project_id=project.id, draft_id=opened.id)
+        self.assertEqual(
+            self.repo._scene_drafts.count_documents({"project_id": project.id}), 0)
+
     def test_scene_note_upsert_round_trips_and_keeps_one_row_per_scene(self):
         """장면 메모 Slice 0(D2=A·D4=A): 현재 값 한 건이 교체된다."""
 

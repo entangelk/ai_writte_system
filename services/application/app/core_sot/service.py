@@ -25,6 +25,7 @@ from services.application.app.core_sot.models import (
     ProjectExportUnit,
     PutProjectBriefResult,
     SaveDraftResult,
+    SceneDraft,
     SceneNote,
     SceneNoteListItem,
     SourceBlock,
@@ -79,6 +80,10 @@ class SceneNoteTooLong(CoreSotError):
 
 class StaleProjectBriefBase(CoreSotError):
     pass
+
+
+class NextSceneExists(CoreSotError):
+    """An active Scene already follows the current one (오너 정책 2026-12-02)."""
 
 
 class InvalidDraftOrder(CoreSotError):
@@ -142,6 +147,8 @@ class InMemoryCoreSotRepository:
         self.source_refs: dict[str, SourceRef] = {}
         # key = (project_id, draft_id) — Scene 당 현재 메모 한 건(D2=A).
         self.scene_notes: dict[tuple[str, str], SceneNote] = {}
+        # key = (project_id, draft_id) — Scene 당 서버 보관 AI 초안 한 건.
+        self.scene_drafts: dict[tuple[str, str], SceneDraft] = {}
         self._version_ids_by_draft: dict[str, list[str]] = {}
         self._save_request_index: dict[tuple[str, str, str], str] = {}
         self._writing_accept_receipts: dict[
@@ -190,6 +197,45 @@ class InMemoryCoreSotRepository:
             for (note_project_id, _draft_id), note in self.scene_notes.items()
             if note_project_id == project_id
         )
+
+    def get_scene_draft(self, project_id: str, draft_id: str) -> SceneDraft | None:
+        return self.scene_drafts.get((project_id, draft_id))
+
+    def find_scene_draft_by_request(
+        self, project_id: str, request_id: str
+    ) -> SceneDraft | None:
+        return next(
+            (
+                scene_draft for scene_draft in self.scene_drafts.values()
+                if scene_draft.project_id == project_id
+                and scene_draft.source_request_id == request_id
+            ),
+            None,
+        )
+
+    def put_scene_draft(self, scene_draft: SceneDraft) -> None:
+        self.scene_drafts[(scene_draft.project_id, scene_draft.draft_id)] = scene_draft
+
+    def record_next_scene_draft(
+        self,
+        *,
+        shifted_drafts: tuple[Draft, ...],
+        new_draft: Draft,
+        scene_draft: SceneDraft,
+    ) -> None:
+        before = {draft.id: self.drafts[draft.id] for draft in shifted_drafts}
+        key = (scene_draft.project_id, scene_draft.draft_id)
+        try:
+            for draft in shifted_drafts:
+                self.drafts[draft.id] = draft
+                self._after_draft_metadata_write(draft)
+            self.drafts[new_draft.id] = new_draft
+            self.scene_drafts[key] = scene_draft
+        except Exception:
+            self.drafts.update(before)
+            self.drafts.pop(new_draft.id, None)
+            self.scene_drafts.pop(key, None)
+            raise
 
     def version_count(self, draft_id: str) -> int:
         return len(self._version_ids_by_draft.get(draft_id, ()))
@@ -269,6 +315,11 @@ class InMemoryCoreSotRepository:
             for key, note in self.scene_notes.items()
             if key[0] != project_id
         }
+        self.scene_drafts = {
+            key: scene_draft
+            for key, scene_draft in self.scene_drafts.items()
+            if key[0] != project_id
+        }
 
         # key = (project_id, idempotency_key)
         self._writing_accept_receipts = {
@@ -324,6 +375,7 @@ class InMemoryCoreSotRepository:
         }
 
         self.scene_notes.pop((project_id, draft_id), None)
+        self.scene_drafts.pop((project_id, draft_id), None)
 
         self.drafts.pop(draft_id, None)
         self._version_ids_by_draft.pop(draft_id, None)
@@ -1290,6 +1342,94 @@ class CoreSotService:
         return StartNextUnitResult(
             draft=new_draft, draft_version=version,
             snapshot=snapshot, blocks=blocks)
+
+    def has_next_scene(self, *, project_id: str, draft_id: str) -> bool:
+        """Is there an active Scene after ``draft_id`` in the same Chapter?
+
+        오너 정책(2026-12-02): 다음 장면이 이미 있으면 이전 장면에서 다음 장면을
+        만들 수 없다. 보관된 Scene 은 세지 않는다 — 화면에 없는 장면이 생성을
+        막으면 사용자가 풀 길이 없다(보관 Scene 은 새 장면 뒤로 밀린다).
+        """
+        current = self._require_draft(project_id, draft_id)
+        if current.chapter_id is None:
+            raise DraftOrderIntegrityError("scene hierarchy migration is required")
+        return any(
+            scene.position > current.position and not scene.archived
+            for scene in self.list_scenes(
+                project_id=project_id, chapter_id=current.chapter_id)
+        )
+
+    def open_next_scene_draft(
+        self,
+        *,
+        project_id: str,
+        current_draft_id: str,
+        title: str,
+        body: str,
+        request_id: str,
+    ) -> Draft:
+        """Open the Scene right after ``current_draft_id`` holding ``body`` as an
+        unsaved AI draft — no version (다음 장면 자동 생성, 2026-12-02).
+
+        Idempotent on ``request_id``: a reclaimed generation job finds the Scene
+        its earlier attempt opened and refreshes the draft text instead of
+        opening a second one. Raises ``NextSceneExists`` when an active Scene
+        already follows the current one.
+        """
+        if not request_id:
+            raise CoreSotError("request_id is required")
+        existing = self._repo.find_scene_draft_by_request(project_id, request_id)
+        if existing is not None:
+            scene = self._repo.get_draft(existing.draft_id)
+            if scene is not None and scene.project_id == project_id:
+                if self._repo.version_count(scene.id) == 0:
+                    self._repo.put_scene_draft(replace(existing, body=body))
+                return scene
+        self._require_active_project_and_draft(project_id, current_draft_id)
+        current = self._require_draft(project_id, current_draft_id)
+        if self.has_next_scene(project_id=project_id, draft_id=current_draft_id):
+            raise NextSceneExists("next scene already exists")
+        scenes = self.list_scenes(
+            project_id=project_id, chapter_id=current.chapter_id)
+        # 뒤에 남는 것은 보관된 Scene 뿐이다(위 검사) — 새 장면 뒤로 민다.
+        shifted = tuple(
+            replace(scene, position=scene.position + 1)
+            for scene in scenes
+            if scene.position > current.position
+        )
+        new_draft = Draft(
+            id=self._repo.next_draft_id(),
+            project_id=project_id,
+            title=title,
+            chapter_id=current.chapter_id,
+            position=current.position + 1,
+        )
+        self._repo.record_next_scene_draft(
+            shifted_drafts=shifted,
+            new_draft=new_draft,
+            scene_draft=SceneDraft(
+                project_id=project_id,
+                draft_id=new_draft.id,
+                body=body,
+                source_request_id=request_id,
+                created_at=self._clock(),
+            ),
+        )
+        return new_draft
+
+    def get_scene_draft(
+        self, *, project_id: str, draft_id: str
+    ) -> SceneDraft | None:
+        """The Scene's AI draft while it has no version, else ``None``.
+
+        A saved version is canonical and always wins, so once one exists the
+        draft is no longer surfaced (the row stays until the Scene is purged).
+        """
+        self._require_project(project_id)
+        self._require_draft(project_id, draft_id)
+        if self._repo.version_count(draft_id) > 0:
+            return None
+        return self._repo.get_scene_draft(project_id, draft_id)
 
     def create_source_ref(
         self,

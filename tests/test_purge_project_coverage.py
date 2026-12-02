@@ -5,10 +5,11 @@ repository 계약(10개)이 모두 ``purge_project`` 를 노출하지 않으면 
 남긴다(D5 "부분 삭제는 조용한 고아"). 이 가드는 그 누락을 잡는다 — 새 repository 가 project-scoped
 컬렉션을 추가하면 이 목록에도 넣어야 한다(under-strict: 빠지면 실패).
 
-D8-6a(core_sot 8, v1.8.11 `scene_notes` 합류로 9) + D8-6b-1(memory 1·analysis 3) +
+D8-6a(core_sot 8, v1.8.11 `scene_notes` 합류로 9, v1.8.82 `scene_drafts` 합류로 10) +
+D8-6b-1(memory 1·analysis 3) +
 D8-6b-2(writing 3·observability 1·context_search 1·review 1) + identity group 3
 (2026-09-02 Slice 0, 그룹·멤버·관계) + 승인 진행 1(2026-09-04 Slice 5) =
-11 repository 계약 / 23 컬렉션.
+11 repository 계약 / 24 컬렉션.
 """
 
 from __future__ import annotations

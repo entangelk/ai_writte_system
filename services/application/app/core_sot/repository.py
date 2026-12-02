@@ -16,6 +16,7 @@ from services.application.app.core_sot.models import (
     DraftVersion,
     Project,
     ProjectBriefVersion,
+    SceneDraft,
     SceneNote,
     SourceBlock,
     SourceRef,
@@ -133,6 +134,25 @@ class CoreSotRepository(Protocol):
     def put_scene_note(self, note: SceneNote) -> None: ...
 
     def list_scene_notes(self, project_id: str) -> tuple[SceneNote, ...]: ...
+
+    def get_scene_draft(self, project_id: str, draft_id: str) -> SceneDraft | None: ...
+
+    def find_scene_draft_by_request(
+        self, project_id: str, request_id: str
+    ) -> SceneDraft | None: ...
+
+    def put_scene_draft(self, scene_draft: SceneDraft) -> None: ...
+
+    def record_next_scene_draft(
+        self,
+        *,
+        shifted_drafts: tuple[Draft, ...],
+        new_draft: Draft,
+        scene_draft: SceneDraft,
+    ) -> None:
+        """Insert ``new_draft`` (shifting ``shifted_drafts`` up) and its AI
+        draft atomically — a Scene never exists without the text it was opened
+        for, and the text never exists without its Scene."""
 
     def version_count(self, draft_id: str) -> int: ...
 
