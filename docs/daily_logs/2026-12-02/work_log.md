@@ -106,3 +106,12 @@
 ## Next steps
 - 배포 시 슬라이스 1과 함께 앱·워커·프론트를 같이 올린다(워커가 옛 코드면 비동기 수정 job 이 `continue_scene` 이 아니라 실패 — `task_type` 검증).
 - 실사용에서 장면 전체 수정의 출력 잘림(`finish_reason=length`) 빈도를 본다. 잦으면 프리셋 유도 계수(2/3)를 조정한다.
+
+---
+
+# 배포 진단 — 현재 글 수정 첫 실사용 502(읽기 전용)
+
+- 관측: 배포 후 오너가 현재 글 수정을 시험하자 오류. 배포 호스트(역할 별칭)의 코드는 `dc1baee`, 앱·워커·프론트 재기동 확인.
+- 앱 로그: `POST …/writing/generate` 1건이 **502**(16:46:14 KST). 같은 요청의 LLM 호출 기록(`llm_call_audits`)은 둘 다 `success` — 문맥 검색 planner 는 gemma 가 4개 키 모두 `provider_unavailable` 이라 폴백 모델(flash-lite)로 3.8초, 수정 생성은 `gemma-4-31b-it` 로 **94초**·출력 **90토큰**. scratch 에는 아무것도 저장되지 않았다(성공 전 예외).
+- 해석: 동기 생성 경로에서 provider 성공 뒤 502 가 나는 곳은 `WritingService.generate` 의 두 거부(빈 본문 · `finish_reason != "stop"`)뿐이다. 게이트웨이는 gemma 응답의 닫히지 않은 `<thought>` 를 빈 문자열로 바꾸므로(`client.py::_strip_thought_block`), 상류가 불안정한 순간에 사고 블록만 온 응답이 빈 본문으로 거부됐을 가능성이 가장 크다. **두 거부 중 어느 쪽인지는 단정할 수 없다** — 502 의 `detail` 이 서버 로그에 남지 않고, 화면은 5xx 를 일반 문구("AI 생성 중 오류")로만 보인다.
+- 코드 변경 없음. 후속 후보(오너 결정 대기): 생성 경로의 provider 거부 사유를 서버 로그에 남기기 · 재시도로 재현 여부 확인.
