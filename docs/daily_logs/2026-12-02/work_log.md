@@ -67,4 +67,42 @@
 ## Next steps
 - 배포: 백엔드(앱·생성 워커)와 프론트를 함께 재배포해야 동작한다(이번 세션은 배포하지 않았다). 워커만 옛 코드면 자동 생성이 안 되고, 프론트만 새 코드면 `draft-state` 404 로 진입 복원·다음 장면 판정이 조용히 꺼진다(서버 409 는 앱 기준).
 - 오너 확인 대상: 위 작업자 판단 ①~③.
-- 오너 추가 요청(같은 날): 이어쓰기에 **현재 글 수정·보정** 기능 추가 — 대상 범위·수정 종류·결과 반영·문맥 사용을 정할 결정 브리프를 냈다(채팅). 결정 후 `docs/plans/` 에 기록하고 구현한다.
+- 오너 추가 요청(같은 날)인 **현재 글 수정·보정**은 아래 두 번째 슬라이스로 시행했다.
+
+---
+
+# 슬라이스 2 — 현재 글 수정·보정(SoT v1.8.83)
+
+## Goals
+- 오너 요청: *"지금 이어쓰기에 보면 현재 글 수정은 없거든? 현재 글 수정 혹은 보정 같은 기능을 하나 더 추가해주면 좋겠어."*
+
+## Decisions / User Decisions and Rationale
+- 작업자가 네 축 브리프(범위·수정 종류·결과 반영·설정 참고)를 냈고 오너가 **D1=C**(선택 구간, 없으면 장면 전체)·**D2=A**(자유 지시만 — 작업자 추천 B 프리셋+자유 지시를 *"어차피 자유지시 들어간다고 하면 프리셋은 과기능일듯"* 으로 기각)·**D3=A**(원문·수정안 비교 → 편집기에 미저장 적용 → 사용자 저장)·**D4=A**(이어쓰기와 같은 문맥, 승인된 작품 기억 참고)를 골랐다. 기록: [`plans/scene-text-revision-decisions.md`](../../plans/scene-text-revision-decisions.md).
+- 작업자 판단: 새 endpoint 대신 기존 generate 에 `task_type=revise_text` 를 더했다 — 과금·동기/비동기 분기·결과 패드·재진입 확인(슬라이스 1)을 그대로 쓰고 operation 이 늘지 않는다. 출력 프리셋은 서버가 원문 길이로 정한다(사용자가 고른 "분량"은 수정에 의미가 없다). 수정안에는 Gate·자기 보고를 돌리지 않는다(오너 브리프의 유예 항목, 유료 호출 절약).
+
+## Completed work
+- 백엔드: `writing/models.py`(`REVISE_TEXT`·`REPLACEMENT`·`WritingRequest.target_text`), `writing/prompt.py`(`writing_revise_text_v1` 템플릿 + `[ORIGINAL PASSAGE]` 조립), `writing/service.py`(템플릿 선택·검증·출력 종류·보고 생략, `seed_writing_template` 이 두 템플릿을 심음), `api/models.py`(요청 `target_text`·`target_start`, `_revise_output_length`), `routers/writing.py`(검증 400 · 프리셋 유도 · job/scratch 로 전달 · scratch 항목 키), `writing/generation_job*.py`·`scratch*.py`(필드 보존 + Mongo 매핑), `generation_worker.py`(프롬프트·scratch 로 전달).
+- 프론트: `RevisionCompare.tsx`(신설 — 원문/수정안 나란히 + "본문에 적용"), `WritingPanel.tsx`("작업: 이어쓰기 / 현재 글 수정" 모드, 수정 모드에서 분량·다음 장면 입력 숨김, 대상 안내 문구, 동기 결과 비교 표시, 비동기 안내), `ScratchRecovery.tsx`(`replacement` 항목은 비교·적용), `DraftEditor.tsx`(편집기 선택 추적, 고칠 원문 계산, 적용 = 원문 위치 확인 → 유일 검색 대체 → 실패 시 적용 거부), `client.ts`, `styles.css`(`.revision-*`).
+- 테스트: 백엔드 `test_writing.py::ReviseTextTest` 7(+6 subtest) · `test_writing_generation_worker.py::ReviseTextJobTest` 1 · Mongo 왕복 2(scratch·job) · scratch 키 셀 갱신. 프론트 WritingPanel 4 · DraftEditor 2 · ScratchRecovery 1 · `typeScale.test.ts` 이관 목록에 `.revision-text` 등재.
+- 문서: SoT v1.8.83, 결정 문서 신설·인덱스 등재(계획 145/브리프 122), CHANGELOG, 이 로그.
+
+## Issues found
+- **타이포 이관 목록 가드** — 새 `.revision-text` 가 `--type-reading` 을 쓰자 `typeScale.test.ts` 의 "이관 목록 = 스타일시트 실제" 셀이 붉어졌다. 목록에 등재해 닫았다(가드가 의도대로 문 것).
+
+## Verification
+- 프론트: `tsc` clean · vitest **537 passed / 44 files** · build 성공.
+- 백엔드 전수(test-mongo ON): **3157 passed / 1 skipped / 4421 subtests · EXIT=0**(코드 커밋 `11cc6f7`, 457초). skip 1 = live Chroma.
+
+| 변이 diff | 위치 | 재실패 셀 |
+|---|---|---|
+| `WRITING_REVISE_PROMPT_VERSION if revising` → `if False`(수정도 이어쓰기 템플릿) | `writing/service.py` | `ReviseTextTest::test_service_sends_the_original_and_returns_a_replacement_without_report` |
+| `if revising:` → `if False:`(요청 프리셋을 그대로 씀) | `routers/writing.py` 프리셋 유도 | `ReviseTextTest::test_long_original_runs_as_a_background_job_carrying_the_target` · `test_short_original_is_revised_synchronously_and_kept_in_the_pad` |
+| scratch.save 의 `target_text`·`target_start` 인자 삭제 | `writing/generation_worker.py` | `ReviseTextJobTest::test_worker_revises_the_target_and_keeps_it_on_the_pad_entry` |
+| 적용이 본문 전체를 수정안으로 바꿈(`setRawText(replacement)`) | `DraftEditor.tsx::applyRevision` | DraftEditor `replaces only the selected passage and leaves the change unsaved` |
+| 요청 `start` 를 항상 0 으로 | `WritingPanel.tsx::runRevise` | WritingPanel `sends the selected text as revise_text, skips the Gate, and applies the replacement` · DraftEditor `replaces only the selected passage…` |
+
+(커밋 `11cc6f7` 위에서 하나씩 적용 → 해당 테스트 실행 → `git checkout` 복원 → `git status --short` 공백 확인. 처음 백엔드 셋을 한꺼번에 돌렸다가 셀 귀속이 섞여 하나씩 다시 돌렸다.)
+
+## Next steps
+- 배포 시 슬라이스 1과 함께 앱·워커·프론트를 같이 올린다(워커가 옛 코드면 비동기 수정 job 이 `continue_scene` 이 아니라 실패 — `task_type` 검증).
+- 실사용에서 장면 전체 수정의 출력 잘림(`finish_reason=length`) 빈도를 본다. 잦으면 프리셋 유도 계수(2/3)를 조정한다.
