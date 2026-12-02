@@ -28,6 +28,7 @@ from services.application.app.core_sot.service import (
 
 from ..api.models import (
     PutSceneNoteRequest,
+    SceneDraftPayload,
     SceneNoteListResponse,
     SceneNotePayload,
 )
@@ -205,4 +206,30 @@ def register_notes(app, *, core_sot, activity) -> None:
             "draft_id": draft_id,
             "body": note.body,
             "updated_at": note.updated_at,
+        }
+
+    # 다음 장면 자동 생성(오너 2026-12-02). 워커가 연 장면의 생성문은 version 이
+    # 아니라 서버 보관 **초안**이다. 편집기는 version 이 없는 장면을 열 때 이것을
+    # 미저장 본문으로 채운다. 메모와 같은 "장면별 현재 값" 축이라 이 라우터에 둔다.
+    @app.get(
+        "/projects/{project_id}/drafts/{draft_id}/scene-draft",
+        response_model=SceneDraftPayload,
+        responses=_owned(_ERRORS_404),
+        dependencies=_REQUIRE_PROJECT_OWNER,
+    )
+    async def get_scene_draft(
+        project_id: str, draft_id: str
+    ) -> dict[str, object]:
+        try:
+            scene_draft = core_sot.get_scene_draft(
+                project_id=project_id, draft_id=draft_id
+            )
+        except NotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        # 초안이 없는 장면(또는 이미 저장된 장면)은 404 가 아니라 body=None 이다 —
+        # 메모 GET 과 같은 이유(장면 없음 404 와 섞이지 않게).
+        return {
+            "draft_id": draft_id,
+            "body": None if scene_draft is None else scene_draft.body,
+            "created_at": None if scene_draft is None else scene_draft.created_at,
         }

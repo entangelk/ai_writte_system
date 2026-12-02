@@ -1568,6 +1568,8 @@ class WritingGenerationJobEnvelopeKeyTest(unittest.TestCase):
         "job_id", "request_id", "project_id", "draft_id", "version_id",
         "task_type", "output_length", "status", "created_at",
         "result_scratch_id", "failure_reason", "failure_detail",
+        # 다음 장면 자동 생성(오너 2026-12-02).
+        "next_scene_draft_id",
     }
 
     def test_get_status_envelope_keys_are_complete(self):
@@ -1710,6 +1712,143 @@ class WritingReportApiTest(unittest.TestCase):
                     report_service=reporter, context_error=context_error
                 )
                 self.assertEqual(self._post(client, project_id).status_code, expected)
+
+
+class AutoNextSceneApiTest(unittest.TestCase):
+    """다음 장면 자동 생성·재진입 확인의 HTTP 표면(오너 2026-12-02).
+
+    - 다음 장면이 이미 있으면 start_next_unit 생성은 **유료 호출 전에** 409(under).
+      다음 장면이 없거나 뒤가 보관 장면뿐이면 막지 않는다(over).
+    - GET .../generation-jobs?draft_id= 는 그 원고의 대기·실행 중 job 만 준다.
+    - GET .../drafts/{id}/scene-draft 는 version 이 없는 장면의 초안만 준다.
+    """
+
+    def _setup(self, *, provider=None):
+        core = CoreSotService(InMemoryCoreSotRepository())
+        jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
+        provider = provider or _FakeProvider(content="생성문")
+        client, project_id, _ = _http(
+            provider, package=_package(), core_service=core,
+            writing_generation_job_service=jobs)
+        chapter = core.create_chapter(project_id=project_id, title="장 1")
+        scene = core.create_scene(
+            project_id=project_id, chapter_id=chapter.id, title="장면 1")
+        return client, core, jobs, provider, project_id, chapter, scene
+
+    def _next_body(self, scene, *, output_length="long", request_id="wr-next"):
+        return {
+            "request_id": request_id, "instruction": "다음 장면",
+            "output_length": output_length,
+            "current_position": {"draft_id": scene.id, "version_id": "v1"},
+            "intent": "start_next_unit",
+            "next_unit": {"title": "장면 2", "goal": None},
+        }
+
+    def test_start_next_unit_is_409_when_a_next_scene_exists(self):
+        for output_length in ("short", "long"):
+            with self.subTest(output_length=output_length):
+                client, core, jobs, provider, project_id, chapter, scene = (
+                    self._setup())
+                core.create_scene(
+                    project_id=project_id, chapter_id=chapter.id, title="장면 2")
+
+                response = client.post(
+                    f"/projects/{project_id}/writing/generate",
+                    json=self._next_body(scene, output_length=output_length))
+
+                self.assertEqual(response.status_code, 409)
+                self.assertIsNone(provider.last_request)
+                self.assertEqual(jobs.list_for_draft(project_id, scene.id), ())
+
+    def test_start_next_unit_from_the_last_scene_is_accepted(self):
+        client, core, _jobs, _provider, project_id, chapter, scene = self._setup()
+        follower = core.create_scene(
+            project_id=project_id, chapter_id=chapter.id, title="보관 장면")
+        core.archive_draft(project_id=project_id, draft_id=follower.id)
+
+        response = client.post(
+            f"/projects/{project_id}/writing/generate", json=self._next_body(scene))
+
+        self.assertEqual(response.status_code, 202)
+
+    def test_append_is_never_blocked_by_a_next_scene(self):
+        client, core, _jobs, _provider, project_id, chapter, scene = self._setup()
+        core.create_scene(
+            project_id=project_id, chapter_id=chapter.id, title="장면 2")
+        body = self._next_body(scene)
+        body["intent"] = "append_current"
+        body["next_unit"] = None
+
+        response = client.post(
+            f"/projects/{project_id}/writing/generate", json=body)
+
+        self.assertEqual(response.status_code, 202)
+
+    def test_active_job_list_returns_only_pending_and_running_for_the_draft(self):
+        client, core, jobs, _provider, project_id, chapter, scene = self._setup()
+        other = core.create_scene(
+            project_id=project_id, chapter_id=chapter.id, title="다른 장면")
+
+        def _enqueue(draft_id, request_id):
+            return jobs.enqueue(
+                project_id=project_id, draft_id=draft_id, request_id=request_id,
+                task_type="continue_scene", instruction="x", draft_excerpt="",
+                query=None, output_length="long", max_output_tokens=4096,
+                max_tokens=4096, version_id="v1").job
+
+        done = _enqueue(scene.id, "wr-done")
+        jobs.mark_succeeded(jobs.claim_next(), result_scratch_id="s1")
+        running = _enqueue(scene.id, "wr-running")
+        jobs.claim_next()
+        pending = _enqueue(scene.id, "wr-pending")
+        _enqueue(other.id, "wr-other")
+
+        response = client.get(
+            f"/projects/{project_id}/writing/generation-jobs",
+            params={"draft_id": scene.id})
+
+        self.assertEqual(response.status_code, 200)
+        items = response.json()["items"]
+        self.assertEqual(
+            {item["job_id"] for item in items}, {running.id, pending.id})
+        self.assertNotIn(done.id, {item["job_id"] for item in items})
+        self.assertEqual(
+            {item["status"] for item in items}, {"running", "pending"})
+
+    def test_active_job_list_is_404_for_an_unknown_draft(self):
+        client, _core, _jobs, _provider, project_id, _chapter, _scene = (
+            self._setup())
+        response = client.get(
+            f"/projects/{project_id}/writing/generation-jobs",
+            params={"draft_id": "ghost"})
+        self.assertEqual(response.status_code, 404)
+
+    def test_scene_draft_is_served_until_the_scene_has_a_version(self):
+        client, core, _jobs, _provider, project_id, _chapter, scene = self._setup()
+        opened = core.open_next_scene_draft(
+            project_id=project_id, current_draft_id=scene.id,
+            title="장면 2", body="초안 본문", request_id="wr-1")
+        url = f"/projects/{project_id}/drafts/{opened.id}/scene-draft"
+
+        first = client.get(url)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["body"], "초안 본문")
+        self.assertIsNotNone(first.json()["created_at"])
+
+        core.save_draft(
+            project_id=project_id, draft_id=opened.id,
+            raw_text="저장한 본문", idempotency_key="save-1")
+        self.assertIsNone(client.get(url).json()["body"])
+
+    def test_scene_draft_is_none_for_a_plain_scene_and_404_for_a_ghost(self):
+        client, _core, _jobs, _provider, project_id, _chapter, scene = (
+            self._setup())
+        plain = client.get(f"/projects/{project_id}/drafts/{scene.id}/scene-draft")
+        self.assertEqual(plain.status_code, 200)
+        self.assertIsNone(plain.json()["body"])
+        ghost = client.get(f"/projects/{project_id}/drafts/ghost/scene-draft")
+        self.assertEqual(ghost.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

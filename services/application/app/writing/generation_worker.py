@@ -22,9 +22,11 @@ each job leaves at most one scratch entry regardless of reclaims.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from services.llm_gateway.app.errors import ProviderError, ProviderErrorCode
+from services.application.app.core_sot.service import NextSceneExists
 from services.application.app.context_search.models import (
     ContextBudget,
     ContextNeed,
@@ -62,6 +64,8 @@ from services.application.app.writing.report_budget import derive_context_budget
 from services.application.app.writing.scratch import WritingScratchService
 from services.application.app.writing.service import WritingError, WritingService
 
+_logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class GenerationCollaborators:
@@ -96,6 +100,42 @@ class GenerationCollaborators:
     # 주체가 여기다. Optional 인 이유는 위 둘과 같다(손으로 조립한 테스트
     # collaborators 가 그대로 유효해야 한다); None 이면 아무것도 차감하지 않는다.
     quota: object | None = None
+    # 다음 장면 자동 생성(오너 2026-12-02). start_next_unit job 이 성공하면 같은 장의
+    # 다음 Scene 을 열고 생성문을 그 장면의 **초안**(version 아님)으로 둔다. Optional
+    # 인 이유는 위와 같다 — None 이면 장면을 열지 않는다(종전 동작: scratch 만).
+    core_sot: object | None = None
+
+
+def _open_next_scene(
+    job: WritingGenerationJob, text: str, c: GenerationCollaborators
+) -> str | None:
+    """Best-effort: open the next Scene for a succeeded start_next_unit job.
+
+    The generation already succeeded and its text is safe in scratch, so a
+    failure here must not fail (or re-run, or un-bill) the job — the pad's
+    manual "다음 장면 만들기" button stays the fallback. ``NextSceneExists`` is
+    the owner policy (a next Scene appeared while the job ran), not a fault.
+    """
+    if (
+        c.core_sot is None
+        or job.intent != WritingIntent.START_NEXT_UNIT.value
+        or job.next_unit is None
+    ):
+        return None
+    try:
+        scene = c.core_sot.open_next_scene_draft(
+            project_id=job.project_id,
+            current_draft_id=job.draft_id,
+            title=job.next_unit["title"],
+            body=text,
+            request_id=job.request_id,
+        )
+    except NextSceneExists:
+        return None
+    except Exception:  # noqa: BLE001 — see docstring: never fails the job
+        _logger.exception("auto next scene failed for job %s", job.id)
+        return None
+    return scene.id
 
 
 async def execute_generation_job(
@@ -200,6 +240,9 @@ async def execute_generation_job(
         # 끝나야 하고(사용자는 결과를 이미 받는다), 그 손실은 charger 안에서 로그로
         # 남는다. 순서를 뒤집으면 그 사이에 크래시한 워커가 재차지 → 재실행으로
         # **같은 생성을 다시 돌린다**.
+        next_scene_draft_id = _open_next_scene(job, candidate.text, c)
         if c.quota is not None:
             c.quota.charge(job)
-        return c.jobs.mark_succeeded(job, result_scratch_id=entry.id)
+        return c.jobs.mark_succeeded(
+            job, result_scratch_id=entry.id,
+            next_scene_draft_id=next_scene_draft_id)

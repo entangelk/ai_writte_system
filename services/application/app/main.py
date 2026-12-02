@@ -1802,6 +1802,9 @@ def build_async_generation_collaborators() -> GenerationCollaborators | None:
             enforcement=_default_quota_enforcement_service(jobs),
             users=_default_user_service(),
         ),
+        # 다음 장면 자동 생성(오너 2026-12-02): 성공한 start_next_unit job 이 다음
+        # Scene 을 초안으로 연다. 같은 core_sot factory 라 요청 경로와 같은 정본이다.
+        core_sot=core_sot,
     )
 
 

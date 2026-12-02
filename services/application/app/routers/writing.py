@@ -44,6 +44,7 @@ from services.application.app.core_sot.service import (
     NotFound,
 )
 from services.application.app.observability.llm_call_audit import gate_quality_score
+from ..api.errors import _ERROR
 from services.application.app.observability.llm_call_scope import (
     llm_call_scope,
     reclassify_planner_parse_error,
@@ -69,6 +70,7 @@ from services.application.app.writing.http_models import (
     WritingCandidatePayload,
     WritingContextBudgetPayload,
     WritingGatePayload,
+    WritingGenerationJobListPayload,
     WritingGenerationJobPayload,
     WritingReviseGateResponse,
 )
@@ -216,6 +218,7 @@ def register_writing(
             "status": job.status.value,
             "created_at": job.created_at.isoformat(),
             "result_scratch_id": job.result_scratch_id,
+            "next_scene_draft_id": job.next_scene_draft_id,
             "failure_reason": (
                 job.failure_reason.value if job.failure_reason is not None else None
             ),
@@ -309,7 +312,10 @@ def register_writing(
     @app.post("/projects/{project_id}/writing/generate",
               response_model=WritingCandidatePayload,
               responses=_owned({**GENERATE_ASYNC_RESPONSES,
-                                **_BILLABLE_400_404_502_504_CONFIG}),
+                                **_BILLABLE_400_404_502_504_CONFIG,
+                                # 오너 정책 2026-12-02: 다음 장면이 이미 있으면
+                                # 이전 장면에서 다음 장면을 만들 수 없다.
+                                409: _ERROR}),
               dependencies=_REQUIRE_PROJECT_OWNER_BILLABLE)
     async def writing_generate_endpoint(
         project_id: str, body: WritingGenerateRequest, request: Request
@@ -347,6 +353,23 @@ def register_writing(
                     status_code=400,
                     detail="next_unit.goal must be a nonblank string or null",
                 )
+            # 오너 정책(2026-12-02): 다음 장면이 이미 있으면 이전 장면에서 다음
+            # 장면을 만들지 않는다. 유료 생성 **앞에서** 막는다 — 워커가 성공 뒤에
+            # 다시 확인하지만(그 사이 생긴 장면), 거기서는 이미 과금된 뒤다.
+            if body.current_position is not None:
+                try:
+                    next_exists = core_sot.has_next_scene(
+                        project_id=project_id,
+                        draft_id=body.current_position.draft_id,
+                    )
+                except NotFound as exc:
+                    raise HTTPException(status_code=404, detail=str(exc)) from exc
+                except DraftOrderIntegrityError as exc:
+                    raise HTTPException(status_code=503, detail=str(exc)) from exc
+                if next_exists:
+                    raise HTTPException(
+                        status_code=409, detail="next scene already exists"
+                    )
         # 증분 2 (D3=A): resolve the output-length preset to a token cap. The server
         # owns the mapping; an unknown preset is a 400 (same shape as task_type).
         try:
@@ -513,6 +536,30 @@ def register_writing(
             except Exception:  # noqa: BLE001 — safety net never blocks generate
                 pass
         return _writing_candidate_payload(candidate)
+
+    @app.get("/projects/{project_id}/writing/generation-jobs",
+             response_model=WritingGenerationJobListPayload,
+             responses=_owned(_ERRORS_404),
+             dependencies=_REQUIRE_PROJECT_OWNER)
+    async def list_active_writing_generation_jobs(
+        project_id: str, draft_id: str,
+    ) -> dict[str, object]:
+        # 오너 2026-12-02: 화면에 다시 들어왔을 때 생성 중인지 확인할 수 있어야
+        # 한다. 종전에는 진행 표시가 그 세션의 메모리에만 있어서, 나갔다 들어오면
+        # 생성 중인 job 이 화면에서 사라졌다. **대기·실행 중인 job 만** 돌려준다 —
+        # 끝난 job 의 결과는 scratch 패드가 이미 다시 보여 준다.
+        try:
+            _require_project_exists(project_id)
+            core_sot.get_draft(project_id=project_id, draft_id=draft_id)
+        except NotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {
+            "items": [
+                _writing_generation_job_payload(job)
+                for job in writing_generation_jobs.list_active_for_draft(
+                    project_id, draft_id)
+            ],
+        }
 
     @app.get("/projects/{project_id}/writing/generation-jobs/{job_id}",
              response_model=WritingGenerationJobPayload,

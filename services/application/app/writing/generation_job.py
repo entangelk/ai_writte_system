@@ -140,6 +140,10 @@ class WritingGenerationJob:
     # Set on success: the scratch entry the worker wrote the result into, so the
     # status surface (2c) can point the pad straight at it.
     result_scratch_id: str | None = None
+    # 다음 장면 자동 생성(오너 2026-12-02): start_next_unit job 이 성공하면서 연
+    # 새 Scene. ``None`` 이면 열지 않은 것이다(append job · 다음 장면이 이미 있음 ·
+    # 장면 생성 실패 — 생성문은 그래도 scratch 에 있다).
+    next_scene_draft_id: str | None = None
     # S-1 D2(오너 2026-09-05): 재시도 상한·쿨다운의 재료(AnalysisJob 과 같은 축).
     retry_count: int = 0
     failed_at: datetime | None = None
@@ -387,12 +391,24 @@ class WritingGenerationJobService:
             claim_timeout_seconds=self._claim_timeout_seconds,
         )
 
+    def list_active_for_draft(
+        self, project_id: str, draft_id: str
+    ) -> tuple[WritingGenerationJob, ...]:
+        """이 draft 의 대기·실행 중 job — 화면 재진입이 진행 표시를 되찾는 근거
+        (오너 2026-12-02: 들어갔을 때 생성 중이면 확인할 수 있어야 한다)."""
+        return tuple(
+            job for job in self._repo.list_for_draft(project_id, draft_id)
+            if job.status in _ACTIVE_STATUSES
+        )
+
     def mark_succeeded(
         self, job: WritingGenerationJob, *, result_scratch_id: str,
+        next_scene_draft_id: str | None = None,
     ) -> WritingGenerationJob:
         updated = replace(
             self._transition(job, WritingGenerationJobStatus.SUCCEEDED),
             result_scratch_id=result_scratch_id,
+            next_scene_draft_id=next_scene_draft_id,
             failure_reason=None,
             failure_detail=None,
         )

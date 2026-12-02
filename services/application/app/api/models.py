@@ -368,6 +368,19 @@ class SceneNotePayload(BaseModel):
     updated_at: datetime | None
 
 
+class SceneDraftPayload(BaseModel):
+    """자동으로 열린 다음 장면의 서버 보관 AI 초안(오너 2026-12-02).
+
+    ``body is None`` 은 **초안 없음**이다 — 초안이 없었거나, 장면에 이미 저장된
+    version 이 있어 정본이 우선하는 경우다. 초안은 version 이 아니므로 내보내기·
+    분석·다음 생성 문맥에 들어가지 않는다.
+    """
+
+    draft_id: str
+    body: str | None
+    created_at: datetime | None
+
+
 class SceneNoteListItemPayload(BaseModel):
     """메모 목록 한 행. **본문 전문은 싣지 않는다.**
 

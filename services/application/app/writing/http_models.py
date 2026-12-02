@@ -219,8 +219,16 @@ class WritingGenerationJobPayload(BaseModel):
     status: str
     created_at: str
     result_scratch_id: str | None = None
+    # 다음 장면 자동 생성(오너 2026-12-02): 성공한 start_next_unit job 이 연 Scene.
+    next_scene_draft_id: str | None = None
     failure_reason: str | None = None
     failure_detail: str | None = None
+
+
+class WritingGenerationJobListPayload(BaseModel):
+    # GET .../writing/generation-jobs?draft_id= — the draft's pending/running
+    # jobs, newest first (오너 2026-12-02: 재진입 시 생성 중 확인).
+    items: list[WritingGenerationJobPayload]
 
 
 # --- Partial-failure envelope models (responses={} documentation only) -----

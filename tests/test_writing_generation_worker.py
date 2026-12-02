@@ -302,3 +302,99 @@ class ExecuteReclaimIdempotencyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoNextSceneTest(unittest.TestCase):
+    """다음 장면 자동 생성(오너 2026-12-02).
+
+    성공한 start_next_unit job 은 같은 장의 다음 Scene 을 열고 생성문을 그 장면의
+    **초안**(version 아님)으로 둔다. 다음 장면이 이미 있으면 열지 않는다. 장면을
+    여는 단계의 실패는 job 을 실패시키지 않는다(생성문은 이미 scratch 에 있다).
+    """
+
+    def _core(self):
+        from services.application.app.core_sot.service import (
+            CoreSotService, InMemoryCoreSotRepository)
+        repo = InMemoryCoreSotRepository()
+        core = CoreSotService(repo)
+        project = core.create_project(name="Novel")
+        chapter = core.create_chapter(project_id=project.id, title="장 1")
+        scene = core.create_scene(
+            project_id=project.id, chapter_id=chapter.id, title="장면 1")
+        return core, repo, project, chapter, scene
+
+    def _run_job(self, core, project, scene, *, intent="start_next_unit",
+                 next_unit=None):
+        class _ProjectContext:
+            async def build_context_package(self, request):
+                return _package(request.project_id)
+
+        c = GenerationCollaborators(
+            context_search=_ProjectContext(),
+            writing=_service(_FakeProvider(content="생성된 장면.")),
+            scratch=WritingScratchService(InMemoryWritingScratchRepository()),
+            jobs=WritingGenerationJobService(
+                InMemoryWritingGenerationJobRepository()),
+            needs=(ContextNeed.CURRENT_SCENE,),
+            core_sot=core,
+        )
+        c.jobs.enqueue(
+            project_id=project.id, draft_id=scene.id, request_id="wr-auto",
+            task_type="continue_scene", instruction="다음 장면",
+            draft_excerpt="", query=None, output_length="long",
+            max_output_tokens=4096, max_tokens=4096, version_id="v1",
+            intent=intent,
+            next_unit=next_unit if next_unit is not None or intent != "start_next_unit"
+            else {"title": "장면 2", "goal": None})
+        return _run(execute_generation_job(c.jobs.claim_next(), c))
+
+    def test_start_next_unit_opens_the_next_scene_with_the_text_as_a_draft(self):
+        core, repo, project, chapter, scene = self._core()
+
+        done = self._run_job(core, project, scene)
+
+        self.assertEqual(done.status, WritingGenerationJobStatus.SUCCEEDED)
+        self.assertIsNotNone(done.next_scene_draft_id)
+        opened = repo.get_draft(done.next_scene_draft_id)
+        self.assertEqual(opened.title, "장면 2")
+        self.assertEqual(opened.position, scene.position + 1)
+        self.assertEqual(repo.version_count(opened.id), 0)
+        self.assertEqual(
+            core.get_scene_draft(project_id=project.id, draft_id=opened.id).body,
+            "생성된 장면.")
+
+    def test_append_job_never_opens_a_scene(self):
+        # over-strict guard: 이어쓰기 job 이 장면을 만들면 안 된다.
+        core, _repo, project, chapter, scene = self._core()
+
+        done = self._run_job(core, project, scene, intent="append_current")
+
+        self.assertEqual(done.status, WritingGenerationJobStatus.SUCCEEDED)
+        self.assertIsNone(done.next_scene_draft_id)
+        self.assertEqual(
+            len(core.list_scenes(project_id=project.id, chapter_id=chapter.id)), 1)
+
+    def test_an_existing_next_scene_is_left_alone_and_the_job_still_succeeds(self):
+        core, _repo, project, chapter, scene = self._core()
+        core.create_scene(
+            project_id=project.id, chapter_id=chapter.id, title="이미 있는 장면")
+
+        done = self._run_job(core, project, scene)
+
+        self.assertEqual(done.status, WritingGenerationJobStatus.SUCCEEDED)
+        self.assertIsNone(done.next_scene_draft_id)
+        self.assertEqual(
+            len(core.list_scenes(project_id=project.id, chapter_id=chapter.id)), 2)
+
+    def test_a_scene_open_fault_does_not_fail_the_succeeded_generation(self):
+        core, _repo, project, _chapter, scene = self._core()
+
+        class _Broken:
+            def open_next_scene_draft(self, **kwargs):
+                raise RuntimeError("store down")
+
+        done = self._run_job(_Broken(), project, scene)
+
+        self.assertEqual(done.status, WritingGenerationJobStatus.SUCCEEDED)
+        self.assertIsNone(done.next_scene_draft_id)
+        self.assertIsNotNone(done.result_scratch_id)
