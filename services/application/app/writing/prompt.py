@@ -14,7 +14,7 @@ from services.application.app.context_search.models import (
     ContextItem,
     ContextPackage,
 )
-from services.application.app.writing.models import WritingRequest
+from services.application.app.writing.models import WritingRequest, WritingTaskType
 from services.llm_gateway.app.payload import ChatCompletionRequest, ChatMessage
 from services.application.app.analysis.prompt_templates import PromptTemplate
 
@@ -39,6 +39,26 @@ Rules, in priority order:
 8. Continue naturally from the current draft excerpt; do not restart or summarize the scene.
 
 Output the continuation prose only. No JSON, no headings, no meta commentary, no explanation."""
+
+# 현재 글 수정·보정(오너 2026-12-02, scene-text-revision-decisions.md). 같은 문맥
+# 규칙(D4=A)에 "원문을 고쳐 대체 글만 낸다"를 더한다. 버전을 따로 두는 것은 이어쓰기
+# 템플릿을 건드리지 않기 위해서다(템플릿 버전은 seed 충돌 검사로 잠긴다).
+WRITING_REVISE_PROMPT_VERSION = "writing_revise_text_v1"
+
+WRITING_REVISE_TEXT_TEMPLATE = """You are the Writing Agent in a personal writing AI system. You revise a passage the user already wrote, following the user's instruction.
+
+You do not own memory, search databases, create source references, or decide canon. The ContextPackage is your ONLY project memory.
+
+Rules, in priority order:
+1. Obey do_not_use above everything else.
+2. Obey constraints (POV, timeline) — they are hard, not stylistic.
+3. Treat canonical context as hard truth and confirmed context as reliable; never contradict it while revising.
+4. Treat candidate context as uncertain — never state it as fact.
+5. Change only what the instruction asks for. Keep the passage's events, facts, characters and meaning unless the instruction explicitly asks to change them.
+6. Keep the language, POV, tense and voice of the original passage.
+7. The revised passage replaces the original exactly where it stands, so it must read naturally in that place; do not continue past it or summarize it.
+
+Output the revised passage only. No JSON, no headings, no quotes around it, no meta commentary, no explanation."""
 
 
 def format_context_package(
@@ -138,6 +158,27 @@ def build_writing_request(
         request.instruction,
     ]
     parts += ["", "[CONTEXT PACKAGE]", format_context_package(package)]
+    if request.task_type is WritingTaskType.REVISE_TEXT:
+        parts += [
+            "",
+            "[ORIGINAL PASSAGE]",
+            request.target_text,
+            "",
+            "[FINAL INSTRUCTION]",
+            "Revise the original passage now, following the instruction. Use only "
+            "the ContextPackage as project memory. Obey do_not_use. Preserve POV. "
+            "Output the revised passage only.",
+        ]
+        return ChatCompletionRequest(
+            messages=(
+                ChatMessage(role="system", content=prompt_template.template),
+                ChatMessage(role="user", content="\n".join(parts)),
+            ),
+            model=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            thinking=False,
+        )
     if request.draft_excerpt:
         parts += ["", "[CURRENT DRAFT EXCERPT]", request.draft_excerpt]
     parts += [

@@ -145,6 +145,8 @@ def _doc(job: WritingGenerationJob) -> dict:
         "version_id": job.version_id,
         "intent": job.intent,
         "next_unit": job.next_unit,
+        "target_text": job.target_text,
+        "target_start": job.target_start,
         "created_at": job.created_at,
         # 8.3 Q1-b=A: 워커가 성공 시 원장에 쓰려면 주체를 알아야 한다.
         "user_id": job.user_id,
@@ -197,6 +199,8 @@ def _entry(doc: dict) -> WritingGenerationJob:
         version_id=doc["version_id"],
         intent=doc.get("intent"),
         next_unit=doc.get("next_unit"),
+        target_text=doc.get("target_text"),
+        target_start=doc.get("target_start"),
         created_at=doc["created_at"],
         # 8.3 이전에 만들어진 행에는 이 필드가 없다 — 그런 job 은 과금되지 않는다.
         user_id=doc.get("user_id"),

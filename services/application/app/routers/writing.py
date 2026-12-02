@@ -145,6 +145,7 @@ from ..api.models import (
     WritingReportRequest,
     WritingReviseRequest,
     _WRITING_CONTINUE_SCENE_NEEDS,
+    _revise_output_length,
     _writing_output_length_tokens,
 )
 from ..api.payloads import _analysis_job_payload
@@ -336,6 +337,29 @@ def register_writing(
             raise HTTPException(
                 status_code=400, detail="append_current must not carry next_unit"
             )
+        # 현재 글 수정(오너 2026-12-02, scene-text-revision-decisions.md): 고칠 원문과
+        # 그 위치가 있어야 하고, 다음 장면을 여는 의도와는 섞이지 않는다.
+        revising = task_type is WritingTaskType.REVISE_TEXT
+        if revising:
+            if intent is not WritingIntent.APPEND_CURRENT:
+                raise HTTPException(
+                    status_code=400,
+                    detail="revise_text only supports intent append_current",
+                )
+            if body.target_text is None or not body.target_text.strip():
+                raise HTTPException(
+                    status_code=400, detail="revise_text requires target_text"
+                )
+            if body.target_start is None or body.current_position is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="revise_text requires target_start and current_position",
+                )
+        elif body.target_text is not None or body.target_start is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="continue_scene must not carry target_text or target_start",
+            )
         if intent is WritingIntent.START_NEXT_UNIT:
             if next_unit is None:
                 raise HTTPException(
@@ -376,6 +400,9 @@ def register_writing(
                 status_code=400,
                 detail=f"unsupported output_length: {body.output_length}",
             ) from exc
+        if revising:
+            # 수정안은 원문 분량 근처다 — 서버가 원문 길이로 프리셋을 고른다(요청값 무시).
+            output_length = _revise_output_length(body.target_text or "")
         output_tokens = _writing_output_length_tokens()[output_length]
         # 증분 2c (D5=A): medium/long presets are too slow to block the request, so
         # enqueue a background generation job and return 202 Accepted immediately
@@ -425,6 +452,8 @@ def register_writing(
                 version_id=body.current_position.version_id,
                 intent=intent.value,
                 next_unit=_next_unit_payload(next_unit),
+                target_text=body.target_text,
+                target_start=body.target_start,
             )
             return JSONResponse(
                 status_code=202,
@@ -482,6 +511,7 @@ def register_writing(
                         draft_excerpt=body.draft_excerpt,
                         intent=intent,
                         next_unit=next_unit,
+                        target_text=body.target_text or "",
                     ),
                     package=package,
                     max_output_tokens=output_tokens,
@@ -529,6 +559,8 @@ def register_writing(
                     intent=intent.value,
                     next_unit=_next_unit_payload(next_unit),
                     version_id=body.current_position.version_id,
+                    target_text=body.target_text,
+                    target_start=body.target_start,
                 )
             except Exception:  # noqa: BLE001 — safety net never blocks generate
                 pass
@@ -1470,6 +1502,8 @@ def register_writing(
             "intent": entry.intent,
             "next_unit": entry.next_unit,
             "version_id": entry.version_id,
+            "target_text": entry.target_text,
+            "target_start": entry.target_start,
             "created_at": entry.created_at.isoformat(),
         }
 

@@ -398,3 +398,37 @@ class AutoNextSceneTest(unittest.TestCase):
         self.assertEqual(done.status, WritingGenerationJobStatus.SUCCEEDED)
         self.assertIsNone(done.next_scene_draft_id)
         self.assertIsNotNone(done.result_scratch_id)
+
+
+class ReviseTextJobTest(unittest.TestCase):
+    """현재 글 수정(오너 2026-12-02): 긴 원문의 수정은 비동기 job 으로 돈다. 워커는
+    원문을 프롬프트에 싣고, 결과 패드 항목에 원문·위치를 보존한다(나중에 적용할 구간)."""
+
+    def test_worker_revises_the_target_and_keeps_it_on_the_pad_entry(self):
+        provider = _FakeProvider(content="고친 장면.")
+        c = GenerationCollaborators(
+            context_search=_OkContext(),
+            writing=_service(provider),
+            scratch=WritingScratchService(InMemoryWritingScratchRepository()),
+            jobs=WritingGenerationJobService(
+                InMemoryWritingGenerationJobRepository()),
+            needs=(ContextNeed.CURRENT_SCENE,),
+        )
+        c.jobs.enqueue(
+            project_id="p1", draft_id="d1", request_id="wr-rev",
+            task_type="revise_text", instruction="더 긴장감 있게",
+            draft_excerpt="", query=None, output_length="medium",
+            max_output_tokens=2048, max_tokens=4096, version_id="v1",
+            intent="append_current", target_text="원래 장면.", target_start=12)
+
+        done = _run(execute_generation_job(c.jobs.claim_next(), c))
+
+        self.assertEqual(done.status, WritingGenerationJobStatus.SUCCEEDED)
+        self.assertIn("[ORIGINAL PASSAGE]\n원래 장면.",
+                      provider.last_request.messages[1].content)
+        entry = c.scratch.list_for_draft("p1", "d1")[0]
+        self.assertEqual(entry.candidate_text, "고친 장면.")
+        self.assertEqual(entry.output_type, "replacement")
+        self.assertEqual(entry.target_text, "원래 장면.")
+        self.assertEqual(entry.target_start, 12)
+        self.assertIsNone(done.next_scene_draft_id)

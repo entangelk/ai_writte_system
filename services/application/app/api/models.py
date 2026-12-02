@@ -563,6 +563,23 @@ def _writing_output_length_tokens() -> dict[OutputLength, int]:
     return presets
 
 
+def _revise_output_length(target_text: str) -> OutputLength:
+    """현재 글 수정의 출력 프리셋을 원문 길이에서 고른다(오너 2026-12-02).
+
+    수정안은 원문 분량 근처라는 가정이다. 한국어 산문은 대략 1.7자/토큰(SoT v1.8.7
+    실측 4000자 ≈ 2,353 tok)이라, 원문 토큰에 여유 15%를 얹은 ``글자수 × 2/3`` 를
+    필요 출력 토큰으로 보고 그 이상인 가장 작은 프리셋을 쓴다. 장면 전체(최대 6000자 ≈
+    4000 tok)는 ``long`` 에 들어간다. 넘으면 ``long`` — 잘리면 기존 생성과 같은
+    잘림 실패(finish_reason=length)로 보인다.
+    """
+    needed = -(-len(target_text) * 2 // 3)
+    presets = _writing_output_length_tokens()
+    for length in (OutputLength.SHORT, OutputLength.MEDIUM, OutputLength.LONG):
+        if presets[length] >= needed:
+            return length
+    return OutputLength.LONG
+
+
 class ProjectBriefVersionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1058,6 +1075,11 @@ class WritingGenerateRequest(BaseModel):
     # and async jobs so a later pad accept does not silently fall back to append.
     intent: str = WritingIntent.APPEND_CURRENT.value
     next_unit: NextUnitBody | None = None
+    # 현재 글 수정(task_type=revise_text, 오너 2026-12-02): 고칠 원문(선택 구간 또는
+    # 장면 전체)과 저장본 안의 시작 위치. 결과 패드가 나중에 그 구간을 바꾸는 데 쓴다.
+    # revise_text 에서는 둘 다 필수이고, continue_scene 은 싣지 않는다(400).
+    target_text: str | None = None
+    target_start: int | None = Field(default=None, ge=0)
 
 
 class WritingGateRequest(BaseModel):

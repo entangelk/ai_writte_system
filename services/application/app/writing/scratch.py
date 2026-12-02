@@ -51,6 +51,10 @@ class ScratchCandidate:
     # generated against, so the pad can show "이 version 기준으로 생성됨".
     # Additive + nullable like ``intent`` — pre-pad records read as None.
     version_id: str | None = None
+    # revise_text(오너 2026-12-02): 수정안을 나중에 패드에서 적용하려면 어느 구간을
+    # 바꿀지 알아야 한다 — 고친 원문과 그 시작 위치. 이어쓰기 항목은 None.
+    target_text: str | None = None
+    target_start: int | None = None
 
 
 class WritingScratchRepository(Protocol):
@@ -158,6 +162,8 @@ class WritingScratchService:
         candidate_text: str, intent: str | None = None,
         next_unit: dict[str, str | None] | None = None,
         version_id: str | None = None,
+        target_text: str | None = None,
+        target_start: int | None = None,
     ) -> ScratchCandidate:
         entry = ScratchCandidate(
             id=self._id_factory(),
@@ -172,6 +178,8 @@ class WritingScratchService:
             intent=intent,
             next_unit=next_unit,
             version_id=version_id,
+            target_text=target_text,
+            target_start=target_start,
         )
         self._repo.add(entry)
         self._trim(project_id, draft_id)

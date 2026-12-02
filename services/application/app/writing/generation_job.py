@@ -124,6 +124,10 @@ class WritingGenerationJob:
     # these must ride the job to keep a later pad accept from defaulting to append.
     intent: str | None = None
     next_unit: dict[str, str | None] | None = None
+    # revise_text(오너 2026-12-02): 고칠 원문과 저장본 내 시작 위치. 워커가 프롬프트와
+    # scratch 결과에 그대로 싣는다(패드에서 적용할 구간). 이어쓰기 job 은 None.
+    target_text: str | None = None
+    target_start: int | None = None
     # Phase 8 Slice 8.3 (Q1-b=A, 오너 2026-08-04). 202 는 "접수 성공"이지 "생성
     # 성공"이 아니므로 **워커가 성공 시 원장에 쓴다** — 그러려면 이 job 이 누구
     # 것인지 워커가 알아야 하고, 그 한 필드가 이것이다. 부모 계획이 8.4 에 배정한
@@ -323,6 +327,8 @@ class WritingGenerationJobService:
         max_tokens: int, version_id: str, user_id: str | None = None,
         intent: str | None = None,
         next_unit: dict[str, str | None] | None = None,
+        target_text: str | None = None,
+        target_start: int | None = None,
     ) -> CreateWritingGenerationJobResult:
         # Idempotent on (project_id, request_id): re-submitting the same logical
         # generate (a retried POST) returns the existing job instead of running a
@@ -348,6 +354,8 @@ class WritingGenerationJobService:
             version_id=version_id,
             intent=intent,
             next_unit=next_unit,
+            target_text=target_text,
+            target_start=target_start,
             created_at=self._clock(),
             user_id=user_id,
         )

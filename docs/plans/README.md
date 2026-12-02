@@ -71,6 +71,7 @@
 | [`02b-6-semantic-identity-resolution-decisions.md`](02b-6-semantic-identity-resolution-decisions.md) | 2B.6 event/open_question 의미적 identity resolution | Resolved |
 | [`02b-7-character-alias-homonym-decisions.md`](02b-7-character-alias-homonym-decisions.md) | 2B.7 character 별칭/동명이인 semantic 보강 | Resolved |
 | [`event-open-question-canonical-dedup-decisions.md`](event-open-question-canonical-dedup-decisions.md) | event/open_question 정본 중복 누적을 어느 축에서 막는가(canonical vs candidate) | **Resolved** — ⓒ 채택(2026-09-09) · 배선 구현 완료 |
+| [`scene-text-revision-decisions.md`](scene-text-revision-decisions.md) | 이어쓰기 패널의 현재 글 수정·보정(`task_type=revise_text` · 선택 구간 또는 장면 전체 · 원문/수정안 비교 후 적용) | **Resolved — C·A·A·A**(2026-12-02) |
 | [`canonical-memory-manual-edit-decisions.md`](canonical-memory-manual-edit-decisions.md) | 정본 기억 조회 확장·수동 수정·병합 경로(작품 기억 탭 · `PUT /memory/{id}` · `POST /memory/merge`) | **Approved — B·A 채택**(2026-10-06) · 슬라이스 구현 완료 |
 
 | [`group-name-correction-decisions.md`](group-name-correction-decisions.md) | 검토 대기 그룹의 인물 이름 동시 교정 · 승인 전 버전 계약 | **Resolved — A 채택**(2026-09-30) |

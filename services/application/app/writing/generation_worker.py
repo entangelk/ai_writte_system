@@ -181,6 +181,7 @@ async def execute_generation_job(
                         NextUnit(**job.next_unit)
                         if job.next_unit is not None else None
                     ),
+                    target_text=job.target_text or "",
                 ),
                 package=package,
                 max_output_tokens=job.max_output_tokens,
@@ -204,6 +205,8 @@ async def execute_generation_job(
                 intent=job.intent,
                 next_unit=job.next_unit,
                 version_id=job.version_id,
+                target_text=job.target_text,
+                target_start=job.target_start,
             )
         except (WritingError, InvalidContextSearchRequest) as exc:
             return fail(job, reason=reasons.INVALID_REQUEST, detail=str(exc))

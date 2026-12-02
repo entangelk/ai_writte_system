@@ -137,6 +137,16 @@ class MongoWritingScratchRepositoryTest(unittest.TestCase):
             ("wds:p2",),
         )
 
+    def test_revise_target_round_trips(self):
+        # 현재 글 수정(2026-12-02): 원문·위치가 저장되지 않으면 패드에서 적용할 구간을
+        # 잃는다 — 도메인 fake 는 필드를 늘 들고 있어 스위트가 조용하다.
+        from dataclasses import replace
+        entry = replace(
+            _entry("wds:r"), task_type="revise_text", output_type="replacement",
+            target_text="원래 문장.", target_start=42)
+        self.repo.add(entry)
+        self.assertEqual(self.repo.list_for_draft("p", "d"), (entry,))
+
     def test_delete_for_draft_removes_only_that_draft(self):
         self.repo.add(_entry("wds:a"))
         self.repo.add(_entry("wds:b", minute=2))

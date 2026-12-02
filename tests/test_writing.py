@@ -1864,5 +1864,148 @@ class AutoNextSceneApiTest(unittest.TestCase):
         self.assertEqual(ghost.status_code, 404)
 
 
+
+class ReviseTextTest(unittest.TestCase):
+    """현재 글 수정·보정(오너 2026-12-02, scene-text-revision-decisions.md).
+
+    - revise_text 는 원문을 프롬프트에 싣고 대체 글(``replacement``)을 낸다. 자기 보고는
+      돌지 않는다. continue_scene 의 프롬프트·출력 종류는 그대로다(over).
+    - 출력 프리셋은 서버가 원문 길이로 고른다 — 짧으면 동기, 길면 비동기 job.
+    - 결과 패드(scratch)·job 은 원문과 위치를 보존한다(나중에 적용할 구간).
+    """
+
+    def _request(self, **overrides):
+        base = dict(
+            request_id="wr-rev", project_id="p1",
+            task_type=WritingTaskType.REVISE_TEXT,
+            instruction="더 긴장감 있게", target_text="그는 문을 열었다.")
+        base.update(overrides)
+        return WritingRequest(**base)
+
+    def test_service_sends_the_original_and_returns_a_replacement_without_report(self):
+        provider = _FakeProvider(content="그는 숨을 죽이고 문을 밀었다.")
+
+        class _Reporter:
+            called = False
+
+            async def enrich(self, candidate, package):
+                _Reporter.called = True
+                return candidate
+
+        service = _service(provider, reporter=_Reporter())
+        candidate = _run(service.generate(request=self._request(), package=_package()))
+
+        self.assertEqual(candidate.output_type.value, "replacement")
+        self.assertEqual(candidate.text, "그는 숨을 죽이고 문을 밀었다.")
+        self.assertFalse(_Reporter.called)
+        system, user = provider.last_request.messages
+        self.assertIn("revise a passage", system.content)
+        self.assertIn("[ORIGINAL PASSAGE]\n그는 문을 열었다.", user.content)
+
+    def test_continue_scene_keeps_its_prompt_and_patch_output(self):
+        provider = _FakeProvider(content="이어진 장면.")
+        candidate = _run(_service(provider).generate(
+            request=self._request(
+                task_type=WritingTaskType.CONTINUE_SCENE, target_text=""),
+            package=_package()))
+        self.assertEqual(candidate.output_type.value, "draft_patch")
+        self.assertNotIn("[ORIGINAL PASSAGE]", provider.last_request.messages[1].content)
+
+    def test_service_rejects_a_blank_target_and_a_target_on_continue(self):
+        service = _service(_FakeProvider())
+        with self.assertRaises(WritingError):
+            _run(service.generate(
+                request=self._request(target_text="  "), package=_package()))
+        with self.assertRaises(WritingError):
+            _run(service.generate(
+                request=self._request(task_type=WritingTaskType.CONTINUE_SCENE),
+                package=_package()))
+
+    def test_output_preset_follows_the_original_length(self):
+        from services.application.app.api.models import _revise_output_length
+        # 1536자 × 2/3 = 1024 = short 상한 그대로 → short; 한 글자 더 → medium.
+        self.assertEqual(_revise_output_length("가" * 1536).value, "short")
+        self.assertEqual(_revise_output_length("가" * 1537).value, "medium")
+        self.assertEqual(_revise_output_length("가" * 3072).value, "medium")
+        self.assertEqual(_revise_output_length("가" * 3073).value, "long")
+        self.assertEqual(_revise_output_length("가" * 9000).value, "long")
+
+    def _http(self):
+        from services.application.app.writing.scratch import (
+            InMemoryWritingScratchRepository, WritingScratchService)
+        scratch = WritingScratchService(InMemoryWritingScratchRepository())
+        jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
+        provider = _FakeProvider(content="고친 글.")
+        core = CoreSotService(InMemoryCoreSotRepository())
+        app = create_app(
+            service=core, writing_service=_service(provider),
+            context_search_service=_FakeContextSearch(_package()),
+            writing_scratch_service=scratch,
+            writing_generation_job_service=jobs)
+        client = _TestClient(app)
+        project_id = client.post("/projects", json={"name": "Novel"}).json()["id"]
+        return client, project_id, scratch, jobs, provider
+
+    def _body(self, target, **overrides):
+        body = {
+            "request_id": "wr-rev", "instruction": "더 긴장감 있게",
+            "task_type": "revise_text", "target_text": target, "target_start": 7,
+            "current_position": {"draft_id": "d1", "version_id": "v1"},
+            # 요청 프리셋은 무시된다 — 짧은 원문이면 long 을 보내도 동기다.
+            "output_length": "long",
+        }
+        body.update(overrides)
+        return body
+
+    def test_short_original_is_revised_synchronously_and_kept_in_the_pad(self):
+        client, project_id, scratch, jobs, provider = self._http()
+
+        response = client.post(
+            f"/projects/{project_id}/writing/generate", json=self._body("짧은 원문."))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["output_type"], "replacement")
+        self.assertEqual(response.json()["task_type"], "revise_text")
+        self.assertEqual(provider.last_request.max_tokens, 1024)
+        entry = scratch.list_for_draft(project_id, "d1")[0]
+        self.assertEqual(entry.target_text, "짧은 원문.")
+        self.assertEqual(entry.target_start, 7)
+        self.assertEqual(entry.output_type, "replacement")
+
+    def test_long_original_runs_as_a_background_job_carrying_the_target(self):
+        client, project_id, _scratch, jobs, provider = self._http()
+
+        response = client.post(
+            f"/projects/{project_id}/writing/generate",
+            json=self._body("가" * 2000, output_length="short"))
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["job"]["output_length"], "medium")
+        self.assertIsNone(provider.last_request)
+        job = jobs.get(response.json()["job"]["job_id"])
+        self.assertEqual(job.target_text, "가" * 2000)
+        self.assertEqual(job.target_start, 7)
+
+    def test_invalid_revise_requests_are_400(self):
+        client, project_id, *_ = self._http()
+        url = f"/projects/{project_id}/writing/generate"
+        cases = {
+            "no target": self._body(None),
+            "blank target": self._body("   "),
+            "no start": self._body("원문", target_start=None),
+            "no position": self._body("원문", current_position=None),
+            "next unit": self._body(
+                "원문", intent="start_next_unit",
+                next_unit={"title": "다음", "goal": None}),
+            "target on continue": {
+                "request_id": "wr-c", "instruction": "이어서",
+                "target_text": "원문",
+                "current_position": {"draft_id": "d1", "version_id": "v1"}},
+        }
+        for name, body in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(client.post(url, json=body).status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

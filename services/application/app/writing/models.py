@@ -32,6 +32,9 @@ class WritingTaskType(StrEnum):
     # MVP first slice supports only continue_scene (plan §76). The enum extends
     # to revise/outline/critique/rewrite_style in later slices.
     CONTINUE_SCENE = "continue_scene"
+    # 현재 글 수정·보정(오너 2026-12-02, scene-text-revision-decisions.md): 사용자가
+    # 쓴 원문(선택 구간 또는 장면 전체)을 자유 지시대로 고친 **대체 글**을 낸다.
+    REVISE_TEXT = "revise_text"
 
 
 class OutputLength(StrEnum):
@@ -50,6 +53,8 @@ class WritingOutputType(StrEnum):
     # (writing_agent_prompt.md §9.1). Editor application semantics are a later
     # slice.
     DRAFT_PATCH = "draft_patch"
+    # revise_text: 원문 구간을 **대체**하는 글. 편집기가 그 구간을 바꾼다.
+    REPLACEMENT = "replacement"
 
 
 class WritingGateDecision(StrEnum):
@@ -193,6 +198,8 @@ class WritingRequest:
     # start_next_unit and must be null for append_current.
     intent: WritingIntent = WritingIntent.APPEND_CURRENT
     next_unit: NextUnit | None = None
+    # revise_text 의 고칠 원문(선택 구간 또는 장면 전체). continue_scene 은 비운다.
+    target_text: str = ""
 
 
 @dataclass(frozen=True, slots=True)

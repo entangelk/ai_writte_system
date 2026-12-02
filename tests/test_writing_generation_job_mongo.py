@@ -163,6 +163,15 @@ class MongoWritingGenerationJobRepositoryTest(unittest.TestCase):
         self.assertEqual(self.repo.get("wgj:f"), failed)
         self.assertEqual(self.repo.get("wgj:p"), pending)
 
+    def test_revise_target_round_trips(self):
+        # 현재 글 수정(2026-12-02): 워커가 원문 없이 돌면 빈 원문을 고치게 된다.
+        from dataclasses import replace
+        job = replace(
+            _job("wgj:r"), task_type="revise_text",
+            target_text="원래 문장.", target_start=42)
+        self.repo.add(job)
+        self.assertEqual(self.repo.get("wgj:r"), job)
+
     def test_get_unknown_id_is_none(self):
         self.assertIsNone(self.repo.get("nope"))
 

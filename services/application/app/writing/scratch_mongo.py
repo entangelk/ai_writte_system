@@ -85,6 +85,8 @@ def _doc(entry: ScratchCandidate) -> dict:
         "intent": entry.intent,
         "next_unit": entry.next_unit,
         "version_id": entry.version_id,
+        "target_text": entry.target_text,
+        "target_start": entry.target_start,
     }
 
 
@@ -102,4 +104,6 @@ def _entry(doc: dict) -> ScratchCandidate:
         intent=doc.get("intent"),
         next_unit=doc.get("next_unit"),
         version_id=doc.get("version_id"),
+        target_text=doc.get("target_text"),
+        target_start=doc.get("target_start"),
     )

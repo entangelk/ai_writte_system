@@ -395,6 +395,8 @@ class ScratchListDiscardHttpTest(unittest.TestCase):
         self.assertEqual(set(first), {
             "id", "draft_id", "request_id", "task_type", "output_type",
             "instruction", "candidate_text", "intent", "next_unit", "version_id",
+            # 현재 글 수정(2026-12-02): 패드에서 적용할 원문과 위치.
+            "target_text", "target_start",
             "created_at"})
 
     def test_discard_clears_and_reports_count(self):
