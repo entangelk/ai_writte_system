@@ -412,7 +412,11 @@ def register_writing(
         # still allows a positionless request, as today). The endpoint does not
         # touch writing/context_search/scratch here — that is the worker's job, so
         # the sync-only 503 checks below are not consulted for async.
-        if output_length in (OutputLength.MEDIUM, OutputLength.LONG):
+        # 현재 글 수정은 분량과 무관하게 **항상 비동기**다(오너 2026-12-02). 배포에서
+        # 짧은 원문의 동기 수정이 planner+생성 합계 100초를 넘겨 프록시(Cloudflare)가
+        # 524 로 끊었다 — 상류 모델 지연은 9월부터 60~140초다. 출력 상한은 위에서
+        # 원문 길이로 고른 프리셋 그대로다(짧은 원문은 short 상한으로 job 이 돈다).
+        if revising or output_length in (OutputLength.MEDIUM, OutputLength.LONG):
             if body.current_position is None:
                 raise HTTPException(
                     status_code=400,

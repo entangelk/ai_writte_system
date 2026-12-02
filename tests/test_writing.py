@@ -1957,20 +1957,33 @@ class ReviseTextTest(unittest.TestCase):
         body.update(overrides)
         return body
 
-    def test_short_original_is_revised_synchronously_and_kept_in_the_pad(self):
-        client, project_id, scratch, jobs, provider = self._http()
+    def test_even_a_short_original_is_revised_in_the_background(self):
+        # 오너 2026-12-02: 짧은 원문의 동기 수정이 배포에서 프록시 100초 제한(524)에
+        # 걸렸다. Under-strict: 짧아도 202 job 이고 요청 경로는 모델을 부르지 않는다.
+        # Over-strict: 출력 상한은 원문 길이로 고른 short 프리셋 그대로다(부풀리지 않음).
+        client, project_id, _scratch, jobs, provider = self._http()
 
         response = client.post(
             f"/projects/{project_id}/writing/generate", json=self._body("짧은 원문."))
 
+        self.assertEqual(response.status_code, 202)
+        self.assertIsNone(provider.last_request)
+        job = jobs.get(response.json()["job"]["job_id"])
+        self.assertEqual(job.task_type, "revise_text")
+        self.assertEqual(job.output_length, "short")
+        self.assertEqual(job.max_output_tokens, 1024)
+        self.assertEqual(job.target_text, "짧은 원문.")
+        self.assertEqual(job.target_start, 7)
+
+    def test_continue_scene_short_stays_synchronous(self):
+        # over-strict: 이어쓰기 short 는 이번 변경 범위 밖 — 여전히 동기 200 이다.
+        client, project_id, _scratch, _jobs, provider = self._http()
+        response = client.post(
+            f"/projects/{project_id}/writing/generate",
+            json={"request_id": "wr-c", "instruction": "이어서",
+                  "current_position": {"draft_id": "d1", "version_id": "v1"}})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["output_type"], "replacement")
-        self.assertEqual(response.json()["task_type"], "revise_text")
-        self.assertEqual(provider.last_request.max_tokens, 1024)
-        entry = scratch.list_for_draft(project_id, "d1")[0]
-        self.assertEqual(entry.target_text, "짧은 원문.")
-        self.assertEqual(entry.target_start, 7)
-        self.assertEqual(entry.output_type, "replacement")
+        self.assertIsNotNone(provider.last_request)
 
     def test_long_original_runs_as_a_background_job_carrying_the_target(self):
         client, project_id, _scratch, jobs, provider = self._http()
