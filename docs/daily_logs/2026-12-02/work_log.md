@@ -117,3 +117,32 @@
 - 코드 변경 없음. 후속 후보(오너 결정 대기): 생성 경로의 provider 거부 사유를 서버 로그에 남기기 · 재시도로 재현 여부 확인.
 - **재시도(16:50 KST) 진단 추가**: 화면은 Cloudflare **524**(원점 응답 100초 초과). 서버 기록상 같은 요청은 planner(gemma) **139초** → 생성(gemma) **115초·출력 0토큰** → 빈 본문 거부(502)로 끝났다 — 브라우저는 그보다 먼저 100초에서 끊겼다. 원인 둘: ① 짧은 원문의 수정은 **동기 경로**인데 planner+생성이 100초를 넘는다(Cloudflare 상한) ② gemma 가 불안정해(키 4개 `provider_unavailable` 반복) 빈 응답을 "성공"으로 돌려주고, 게이트웨이 폴백은 빈 응답에서는 다음 모델로 넘어가지 않는다.
 - **지연 추세(`llm_call_audits` 일별 평균)**: 8월 말 planner 16초·생성 34초 → 9월 중순부터 planner 60~80초·생성 60~140초 → 오늘 planner 61초(최대 139)·생성 94초(최대 115). 새 기능이 느린 것이 아니라 상류 모델이 9월부터 느려졌고, 그간 주 경로(medium/long)가 비동기라 보이지 않았다. 수정 기능의 짧은 원문이 처음으로 동기 경로에서 이 지연을 드러냈다.
+
+---
+
+# 슬라이스 3 — 글 수정 항상 비동기 · 게이트웨이 빈 본문 폴백(SoT v1.8.84)
+
+## Decisions / User Decisions and Rationale
+- 진단 뒤 작업자가 A(글 수정은 항상 백그라운드)·B(빈 응답이면 예비 모델로 재시도)를 함께 권했고 오너가 *"응 둘다해"* 로 승인했다. 오너는 Cloudflare 100초 상한 자체도 손봐야 한다고 했다(*"일단 작업해줘"*) — 그 선택지는 이 슬라이스 뒤 별도 브리프로 낸다.
+- 작업자 판단: B 는 빈 본문이면 **같은 모델의 다른 키가 아니라 다음 모델로** 넘어간다(키 회전은 한도 문제의 처방이고, 빈 본문은 모델 상태 문제다). 전 모델이 비면 마지막 빈 결과를 그대로 돌려준다 — 게이트웨이가 오류를 지어내지 않는 종전 계약 유지. 이어쓰기 `short` 동기 경로는 이번에 바꾸지 않았다(Gate·자동 개선 루프까지 동기라 비동기화는 범위가 크다 — Cloudflare 브리프에서 다룬다).
+
+## Completed work
+- `routers/writing.py`: `revising or output_length in (MEDIUM, LONG)` → 글 수정은 항상 202 job. 출력 상한은 원문 길이 프리셋 그대로.
+- `services/llm_gateway/app/fallback.py`: 성공 결과의 `content.strip()` 이 비면 경고 로그(`llm fallback attempt returned empty content: key_index model finish_reason`) 후 다음 모델. 체인 종료·예산 소진 시 마지막 빈 결과 반환.
+- 테스트: `test_writing.py` 짧은 원문 동기 셀 → `test_even_a_short_original_is_revised_in_the_background`(202·provider 미호출·short 상한) + `test_continue_scene_short_stays_synchronous`(over). `test_llm_fallback.py` +3(빈 본문 → 다음 모델 `a:m1 → a:m2` · 정상 답은 추가 시도 없음 · 전부 비면 빈 결과 반환).
+- 문서: SoT v1.8.84, 결정 문서 계약 줄 정정, CHANGELOG, 이 로그.
+
+## Verification
+
+| 변이 diff | 위치 | 재실패 셀 |
+|---|---|---|
+| `if result.content.strip():` → `if True:`(빈 본문도 성공) | `fallback.py` | `test_empty_content_moves_to_the_next_model` · `test_when_every_model_is_empty_the_last_empty_result_is_returned` |
+| `break  # 다음 모델로` → `continue`(같은 모델 다음 키) | `fallback.py` | `test_empty_content_moves_to_the_next_model` |
+| `revising or` 삭제(짧은 수정 동기 복귀) | `routers/writing.py` | `ReviseTextTest::test_even_a_short_original_is_revised_in_the_background` |
+
+(커밋 `219a5fc` 위에서 하나씩, 각 뒤 `git checkout -- services` · `git status --short` 공백.)
+- 백엔드 전수(test-mongo ON): **3161 passed / 1 skipped / 4421 subtests · EXIT=0**(코드 커밋 `219a5fc`, 400초; +4 passed = fallback 3 · 이어쓰기 short 동기 over 셀 1) · 프론트는 코드 무변(537 유지).
+
+## Next steps
+- 배포: 앱·생성 워커·**게이트웨이**를 함께 재기동해야 한다(게이트웨이는 오늘 처음 바뀌었다 — 그 컨테이너는 4주째 옛 이미지다).
+- Cloudflare 100초 상한에 걸리는 남은 동기 경로(이어쓰기 short 의 생성→Gate→자동 개선, 분석 실행 등)의 처리 방향은 오너 결정 대기.
