@@ -155,3 +155,22 @@
 - 오너 결정: 한도별 3단 체인 — ① 일 20회·TPM 250k 의 좋은 모델(Gemini 4 Hydrogen · 3.8 Flash · 3.6 Flash · 3 Flash) → ② 일 500회 lite(3.1 Flash Lite · 3.5 Flash Lite) → ③ gemma 31B.
 - 작업자 조치: 배포 키로 구글 모델 목록을 읽기 전용 조회해 id 를 대조했다(키 값 미출력). 모두 있으나 **"Gemini 3 Flash" 는 `gemini-3-flash-preview` 만 존재**한다 — id 가 틀리면 404 → `REQUEST_REJECTED` 로 폴백 없이 즉시 실패하므로 그대로 둘 수 없다. 체인 값과 함정을 `.env.example` 에 기록했다. 오너가 **3 Flash 는 빼기**로 정했고, 서버 반영을 작업자에게 맡겼다(아래 배포 절).
 - 알려진 낭비(후속 후보): 일 한도 소진도 429 라 `(키, 모델)` 이 60초만 쉰다 — 소진 뒤에도 1분마다 빠른 429 를 받고 다음 모델로 넘어간다. 게이트웨이가 429 본문(일 한도 여부)을 버리고 상태 코드만 보기 때문이다(`client.py` → `error_from_http_status`).
+
+## 배포 반영 시도와 원복(작업자, 오너 승인)
+- 오너가 서버 반영을 맡겨 배포 호스트 `.env` 를 백업(`.env.bak-20261202-models`) 뒤 `LLAMA_MODELS`·`LLAMA_DEFAULT_MODEL` 두 줄만 바꾸고 `application`·`gateway`·`generation_worker` 만 기존 이미지로 재생성했다(코드 push 는 작업자 권한 밖이라 이번 코드는 미배포).
+- 확인 호출(출력 16토큰) 결과 **502**: 키 0 은 `provider_unavailable`(수요 폭주 503), 키 1 은 `provider_invalid_response` → 폴백 없이 즉시 실패. 모든 AI 호출이 이렇게 실패할 상태라 **약 3분 만에 `.env` 를 원복**하고 같은 세 서비스를 재생성했다(시도한 값은 `.env.tried-20261202-hydrogen` 에 보존). 원복 뒤 세 컨테이너 healthy·env 원값 확인.
+- 원인(직접 호출 실측): `gemini-4-hydrogen` 은 생각 모델이라 출력 상한 16을 생각에 다 써 `message` 에 `content` 가 **없었다**(`finish=length`, completion 0). 게이트웨이 파서가 `content` 부재를 형식 오류로 처리 → `INVALID_RESPONSE`(재시도 불가) → 체인 중단. `reasoning_effort: "none"`(max_tokens 256)으로는 11.7초에 정상 답. 같은 시각 hydrogen·3.8 Flash 모두 수요 폭주 503 이 잦았다.
+
+## 슬라이스 4 — 게이트웨이 생각 모델 대비(SoT v1.8.85)
+- `client.py`: `content` 부재/null → 빈 문자열(형식 오류 아님). `no_thinking_models` 에 든 모델로 가는 `thinking=False` 요청(OpenAI 형식)에 `reasoning_effort: "none"`.
+- `main.py`: env `LLAMA_NO_THINKING_MODELS` → 모든 키 슬롯 provider 에 전달. `docker-compose.yml` 게이트웨이 env 패스스루. `.env.example` 에 체인 예시·함정 기록(모델마다 수용 여부 확인 뒤 적을 것 — 거부 400 은 즉시 실패).
+- 테스트: `test_llama_provider_client.py` +2(부재/null content = 빈 답 · 목록 모델에만 reasoning_effort) + 형식 오류 셀의 null 항목을 `42` 로 정정(계약 변경), `test_llm_provider_env.py` +1.
+
+| 변이 diff | 위치 | 재실패 셀 |
+|---|---|---|
+| `content = "" if raw_content is None else _string(raw_content)` → `_string(raw_content)` | `client.py::_parse_response` | `test_a_missing_or_null_content_is_an_empty_answer_not_a_format_error`(두 subtest) |
+| 조건을 `if not thinking:` 로(목록 무시) | `client.py::generate` | `test_reasoning_is_switched_off_only_for_listed_models`(gemma subtest) |
+| `no_thinking_models=` 전달 두 곳 삭제 | `main.py::_build_provider` | `test_no_thinking_models_reach_every_slot_and_default_to_none` |
+
+- 백엔드 전수(test-mongo ON): **3164 passed / 1 skipped / 4426 subtests · EXIT=0**(코드 커밋 위, 399초; +3 passed · +5 subtests = 새 셀의 subtest).
+- 다음: 오너가 push → 앱·생성 워커·게이트웨이 재배포 → `.env` 에 체인 + `LLAMA_NO_THINKING_MODELS` 적용. **목록에 넣을 모델은 하나씩 실제 호출로 `reasoning_effort: "none"` 수용을 확인한 뒤** 넣는다(오늘 확인된 것은 hydrogen 하나 — 3.8 Flash 는 503 이라 미확인).
