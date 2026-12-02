@@ -50,7 +50,7 @@
 ## Verification
 
 ### 회귀
-- 백엔드 전수(test-mongo ON): BACKEND_RESULT
+- 백엔드 전수(test-mongo ON): **3147 passed / 1 skipped / 4414 subtests · EXIT=0** (코드 커밋 `253d8aa` 370초, 기록 커밋 `87b53da` 재측정 380초 — 같은 수). skip 1 = live Chroma.
 - 프론트: `npx tsc --noEmit` clean · `npx vitest run` **530 passed / 44 files** · `npm run build` 성공.
 
 ### 변이(커밋 `253d8aa` 위, 각 변이 후 `git checkout` 복원 · `git status --short` 공백 확인)
