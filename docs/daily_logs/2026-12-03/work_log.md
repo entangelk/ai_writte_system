@@ -81,3 +81,7 @@
 
 ## Next steps
 - 배포: 오너 push 뒤 앱 이미지 재빌드·재생성 **+ 프론트 재빌드**(상수·약관 사본이 프론트에 있다).
+
+## 배포(작업자, 오너 요청)
+- 오너 push(`8e02718`) 뒤 배포 호스트에서 `git pull --ff-only` → `app`·`frontend` 이미지 재빌드 → `application`·`admin`·`worker`·`generation_worker`·`withdrawal_worker`·`frontend` 재생성(`--no-deps`). 게이트웨이 무변.
+- 확인: 앱·admin·프론트 healthy · 앱 컨테이너의 `draft_raw_text_max_chars()` = **8000** · 프론트 번들에 약관 페이지 "8,000자"(LegalPage 청크)와 진입 번들의 새 상수가 실렸다.
