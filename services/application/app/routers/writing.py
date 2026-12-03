@@ -145,7 +145,6 @@ from ..api.models import (
     WritingReportRequest,
     WritingReviseRequest,
     _WRITING_CONTINUE_SCENE_NEEDS,
-    _revise_output_length,
     _writing_output_length_tokens,
 )
 from ..api.payloads import _analysis_job_payload
@@ -401,8 +400,11 @@ def register_writing(
                 detail=f"unsupported output_length: {body.output_length}",
             ) from exc
         if revising:
-            # 수정안은 원문 분량 근처다 — 서버가 원문 길이로 프리셋을 고른다(요청값 무시).
-            output_length = _revise_output_length(body.target_text or "")
+            # 글 수정은 원문 길이와 무관하게 가장 큰 프리셋을 쓴다(요청값 무시, 오너
+            # 2026-12-03). 원문 길이로 고르던 때 1237자 원문이 short(1024)를 받았고,
+            # 생각 모델(gemini-3.8-flash)이 상한을 생각에 써 보이는 출력 39토큰에서
+            # finish_reason=length 로 잘렸다.
+            output_length = OutputLength.LONG
         output_tokens = _writing_output_length_tokens()[output_length]
         # 증분 2c (D5=A): medium/long presets are too slow to block the request, so
         # enqueue a background generation job and return 202 Accepted immediately

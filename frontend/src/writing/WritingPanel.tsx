@@ -287,7 +287,7 @@ export function WritingPanel(props: WritingPanelProps) {
 
   /**
    * 현재 글 수정 한 번(오너 2026-12-02). 이어쓰기와 같은 유료 요청·가용 조건이고, 출력
-   * 분량은 서버가 원문 길이로 정한다 — 짧으면 수정안이 바로 오고, 길면 백그라운드 job 이
+   * 상한은 서버가 가장 큰 프리셋으로 정하고(2026-12-03) 요청은 항상 백그라운드 job 이
    * 되어 결과 패드에 원문·수정안으로 나타난다.
    */
   async function runRevise(options: BillableRequestOptions = {}) {
@@ -744,7 +744,7 @@ export function WritingPanel(props: WritingPanelProps) {
           );
         })()}
 
-        {/* 현재 글 수정에서는 분량을 서버가 원문 길이로 정하고 다음 장면도 없다. */}
+        {/* 현재 글 수정에서는 분량을 서버가 정하고 다음 장면도 없다. */}
         {!revising && (<>
         <label htmlFor="writing-output-length">생성 분량</label>
         <select

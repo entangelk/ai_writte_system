@@ -1921,15 +1921,6 @@ class ReviseTextTest(unittest.TestCase):
                 request=self._request(task_type=WritingTaskType.CONTINUE_SCENE),
                 package=_package()))
 
-    def test_output_preset_follows_the_original_length(self):
-        from services.application.app.api.models import _revise_output_length
-        # 1536자 × 2/3 = 1024 = short 상한 그대로 → short; 한 글자 더 → medium.
-        self.assertEqual(_revise_output_length("가" * 1536).value, "short")
-        self.assertEqual(_revise_output_length("가" * 1537).value, "medium")
-        self.assertEqual(_revise_output_length("가" * 3072).value, "medium")
-        self.assertEqual(_revise_output_length("가" * 3073).value, "long")
-        self.assertEqual(_revise_output_length("가" * 9000).value, "long")
-
     def _http(self):
         from services.application.app.writing.scratch import (
             InMemoryWritingScratchRepository, WritingScratchService)
@@ -1951,7 +1942,7 @@ class ReviseTextTest(unittest.TestCase):
             "request_id": "wr-rev", "instruction": "더 긴장감 있게",
             "task_type": "revise_text", "target_text": target, "target_start": 7,
             "current_position": {"draft_id": "d1", "version_id": "v1"},
-            # 요청 프리셋은 무시된다 — 짧은 원문이면 long 을 보내도 동기다.
+            # 요청 프리셋은 무시된다 — 글 수정은 항상 long 프리셋의 job 이다.
             "output_length": "long",
         }
         body.update(overrides)
@@ -1960,18 +1951,21 @@ class ReviseTextTest(unittest.TestCase):
     def test_even_a_short_original_is_revised_in_the_background(self):
         # 오너 2026-12-02: 짧은 원문의 동기 수정이 배포에서 프록시 100초 제한(524)에
         # 걸렸다. Under-strict: 짧아도 202 job 이고 요청 경로는 모델을 부르지 않는다.
-        # Over-strict: 출력 상한은 원문 길이로 고른 short 프리셋 그대로다(부풀리지 않음).
+        # 오너 2026-12-03: 짧은 원문도 가장 큰 프리셋(long)이다 — short(1024)는 생각
+        # 모델이 상한을 생각에 써 finish_reason=length 로 잘렸다. 요청이 short 를 보내도
+        # 무시된다. Under-strict: 원문 길이로 프리셋을 고르면 short 가 되어 다시 붉다.
         client, project_id, _scratch, jobs, provider = self._http()
 
         response = client.post(
-            f"/projects/{project_id}/writing/generate", json=self._body("짧은 원문."))
+            f"/projects/{project_id}/writing/generate",
+            json=self._body("짧은 원문.", output_length="short"))
 
         self.assertEqual(response.status_code, 202)
         self.assertIsNone(provider.last_request)
         job = jobs.get(response.json()["job"]["job_id"])
         self.assertEqual(job.task_type, "revise_text")
-        self.assertEqual(job.output_length, "short")
-        self.assertEqual(job.max_output_tokens, 1024)
+        self.assertEqual(job.output_length, "long")
+        self.assertEqual(job.max_output_tokens, 4096)
         self.assertEqual(job.target_text, "짧은 원문.")
         self.assertEqual(job.target_start, 7)
 
@@ -1993,7 +1987,7 @@ class ReviseTextTest(unittest.TestCase):
             json=self._body("가" * 2000, output_length="short"))
 
         self.assertEqual(response.status_code, 202)
-        self.assertEqual(response.json()["job"]["output_length"], "medium")
+        self.assertEqual(response.json()["job"]["output_length"], "long")
         self.assertIsNone(provider.last_request)
         job = jobs.get(response.json()["job"]["job_id"])
         self.assertEqual(job.target_text, "가" * 2000)
