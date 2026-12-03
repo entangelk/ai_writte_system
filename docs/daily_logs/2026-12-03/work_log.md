@@ -42,3 +42,42 @@
 
 ## Next steps
 - 4096 도 생각 토큰이 크면 장면 전체(최대 6000자 ≈ 4000토큰) 수정에서는 잘릴 수 있다. 근본 처방은 3.8 Flash 의 `reasoning_effort: "none"` 수용을 확인해 `LLAMA_NO_THINKING_MODELS` 에 넣는 것 — 503 이 풀린 시간에 재측정.
+
+---
+
+# 슬라이스 — 원고 본문 상한 8000자(SoT v1.8.87)
+
+## Goals
+- 오너: *"본문 크기가 6000자 제한이잖아. 내가 여러 글들을 보니까 보통 7~8천자까지 한화에 쓰더라고. 우리도 8000자 제한으로 하면 좋을꺼같아서."*
+
+## Decisions / User Decisions and Rationale
+- 오너 결정: 원고 본문 상한 **8000자**. 대가(8000자 ≈ 4,706 tok = 문맥 예산 8192 의 ~57%, 6000자 때 ~43%)는 상수 주석·SoT 에 기록했다 — 6000 상향 때와 같은 축의 트레이드오프다.
+- 작업자 판단(결정의 귀결이라 함께 시행):
+  - **약관 제5조 1항** 수를 8,000자로(정본·프론트 사본 둘 다). 약관 버전 `1.1` 은 올리지 않았다 — 회원에게 유리한 완화이고, 6,000 정정(`b23f689`) 때도 버전을 올리지 않았다.
+  - **글 수정 출력 상한**: 장면 전체(최대 8000자 ≈ 4,706 tok) 수정안은 long(4096)으로는 생각 토큰 없이도 잘린다 — 오늘 아침 고친 바로 그 실패다. `revise_text` 의 출력 상한을 `max(long 프리셋, 원고 상한 글자수)` 로 했다(기본 8000 토큰 ≈ 본문의 1.7배, 생각 여유). 이어쓰기 프리셋은 무변.
+  - 장면 메모 상한 12000 은 오너가 정한 값이라 그대로(배수 2 → 1.5, 주석만 갱신).
+- 배포 `.env` 와 compose 에 `DRAFT_RAW_TEXT_MAX_CHARS` 가 없어(실측) 코드 기본값이 곧 배포값이다.
+
+## Completed work
+- `env.py::DRAFT_RAW_TEXT_MAX_CHARS` 8000 · `tokenEstimate.ts::RAW_TEXT_MAX_CHARS` 8000(경고 90% = 7,200자) · `routers/writing.py` 글 수정 출력 상한 바닥 · `core_sot/service.py` 메모 배수 주석.
+- 약관(`docs/legal/terms-of-service-draft.md` · `frontend/src/legal/terms-of-service.md`) 제5조 1항, `service-policy-contract.md` 표.
+- 테스트: `test_draft_raw_text_limit.py` 경계 리터럴 6000/6001/5997 → 8000/8001/7997 · `test_writing.py` 글 수정 job `max_output_tokens` 4096 → 8000 · `test_scene_notes.py` 독스트링 · `DraftEditor.test.tsx` 경계 리터럴(5,900/6,100/6,001 → 7,900/8,100/8,001).
+- 문서: SoT v1.8.87, 결정 문서, README 버전, CHANGELOG, 이 로그.
+
+## Verification
+- 지목 실행: 백엔드 4파일 131 passed / 105 subtests · 프론트 DraftEditor+legal 90 passed.
+
+| 변이 diff | 위치 | 재실패 셀 |
+|---|---|---|
+| `DRAFT_RAW_TEXT_MAX_CHARS = 8000` → `6000` | `env.py` | `SaveEndpointLimitTest::test_exactly_at_the_limit_saves` · `test_one_over_the_limit_is_rejected` · `AcceptRawTextLimitTest::test_append_composed_exactly_at_the_limit_passes` · `test_start_next_unit_seed_past_the_limit_fails_before_any_provider_call` · `ReviseTextTest::test_even_a_short_original_is_revised_in_the_background` · `ServicePolicyContractTest::test_every_stated_number_matches_the_constant_it_cites`(SUBFAIL 원고 유닛 본문 상한) · `LegalDraftCoverageTest::test_the_length_limits_in_the_terms_match_the_constants` |
+| 글 수정 바닥 줄 → `pass`(under) | `routers/writing.py` | `ReviseTextTest::test_even_a_short_original_is_revised_in_the_background` |
+| 바닥 조건 `if revising:` → `if True:`(over — 이어쓰기에도 적용) | 같은 자리 | `WritingOutputLengthPresetTest` 4셀(`test_default_preset_is_short_1024` · `test_preset_is_independent_of_input_max_tokens` · `test_presets_map_to_confirmed_tokens` · `test_short_preset_override_reaches_generation`) |
+| `RAW_TEXT_MAX_CHARS = 8000` → `6000` | `tokenEstimate.ts` | DraftEditor `warns as the body approaches the limit` · `keeps save disabled for a body already past the limit` |
+
+(커밋 `622acc1` 위에서 하나씩, 각 뒤 `git checkout --` · `git status --short` 공백.)
+- 백엔드 전수(test-mongo ON, 코드 커밋 `622acc1`): **1 failed** / 3162 passed / 1 skipped / 4427 subtests — 실패는 `test_final_save_analysis.py::test_final_save_analysis_contract_s1_to_s13`(S9). 검증 프로브 `docs/verifications/2026-09-01/repro_final_save_flow.py` 가 초과 본문을 `"가" * 6001` 리터럴로 들고 있어 8000 상한에선 유효 바디 → 409 가 됐다. 6000 상향 때와 같은 방식으로 8001 로 고쳤고(주석에 이력), 재실행 통과. 따라서 기준선은 **3163 / 1 / 4427 무변**. 패턴 스윕: 남은 `6001` 리터럴 없음.
+- 프론트: `tsc` clean · vitest **537 passed / 44 files**(경계 리터럴만 바뀌어 수 무변).
+- HANDOFF 길이 상한 줄·프론트 상수 미동기화 부채 행을 8000 으로 갱신.
+
+## Next steps
+- 배포: 오너 push 뒤 앱 이미지 재빌드·재생성 **+ 프론트 재빌드**(상수·약관 사본이 프론트에 있다).
