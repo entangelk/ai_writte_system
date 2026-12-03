@@ -27,6 +27,7 @@
 
 ## Verification
 - `tests/test_writing.py` 86 passed / 30 subtests.
+- 백엔드 전수(test-mongo ON): **3163 passed / 1 skipped / 4427 subtests · EXIT=0**(코드 커밋 `a511f9a`, 400초; −1 passed = 원문 길이 프리셋 셀 삭제 · +1 subtest = 전수 도중 생긴 이 work_log 파일). HANDOFF·README 기준선 갱신.
 
 | 변이 diff | 위치 | 재실패 셀 |
 |---|---|---|
