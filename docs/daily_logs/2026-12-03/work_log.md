@@ -35,6 +35,9 @@
 
 (커밋 `a511f9a` 위에서 하나씩, 각 뒤 `git checkout --` · `git status --short` 공백.)
 
+## 배포(작업자, 오너 요청)
+- 오너 push(`7a7d831`) 뒤 배포 호스트에서 `git pull --ff-only` → `app` 이미지 재빌드 → 같은 이미지를 쓰는 `application`·`admin`·`worker`·`generation_worker`·`withdrawal_worker` 재생성(`--no-deps`). 게이트웨이·프론트는 그대로(프론트 변경은 주석뿐).
+- 확인: 앱·admin healthy, 생성 워커 루프 재개, 컨테이너 안 `routers/writing.py` 에 `output_length = OutputLength.LONG` 존재.
+
 ## Next steps
-- 배포: 오너 push 뒤 `application`·`generation_worker` 재빌드·재생성(게이트웨이 무변).
 - 4096 도 생각 토큰이 크면 장면 전체(최대 6000자 ≈ 4000토큰) 수정에서는 잘릴 수 있다. 근본 처방은 3.8 Flash 의 `reasoning_effort: "none"` 수용을 확인해 `LLAMA_NO_THINKING_MODELS` 에 넣는 것 — 503 이 풀린 시간에 재측정.
