@@ -148,7 +148,7 @@ from ..api.models import (
     _writing_output_length_tokens,
 )
 from ..api.payloads import _analysis_job_payload
-from ..env import _env_bool
+from ..env import _env_bool, draft_raw_text_max_chars
 
 
 def register_writing(
@@ -406,6 +406,11 @@ def register_writing(
             # finish_reason=length 로 잘렸다.
             output_length = OutputLength.LONG
         output_tokens = _writing_output_length_tokens()[output_length]
+        if revising:
+            # 장면 전체 수정안은 원고 상한(8000자 ≈ 4,706 tok)까지 온다 — long(4096)으로는
+            # 생각 토큰 없이도 잘린다. 상한 글자수만큼의 토큰(1.7자/tok 라 본문의 ~1.7배)을
+            # 바닥으로 둬 생각 여유를 남긴다(오너 2026-12-03, 원고 상한 8000 과 함께).
+            output_tokens = max(output_tokens, draft_raw_text_max_chars())
         # 증분 2c (D5=A): medium/long presets are too slow to block the request, so
         # enqueue a background generation job and return 202 Accepted immediately
         # (the worker claims and runs it, appending the result to scratch). short

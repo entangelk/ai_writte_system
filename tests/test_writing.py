@@ -1965,7 +1965,9 @@ class ReviseTextTest(unittest.TestCase):
         job = jobs.get(response.json()["job"]["job_id"])
         self.assertEqual(job.task_type, "revise_text")
         self.assertEqual(job.output_length, "long")
-        self.assertEqual(job.max_output_tokens, 4096)
+        # 출력 상한은 long(4096)과 원고 상한 글자수(8000) 중 큰 쪽 — 장면 전체 수정안이
+        # 원고 상한까지 와도 생각 여유가 남는다(오너 2026-12-03).
+        self.assertEqual(job.max_output_tokens, 8000)
         self.assertEqual(job.target_text, "짧은 원문.")
         self.assertEqual(job.target_start, 7)
 
