@@ -1,8 +1,15 @@
 # Decision brief — 그룹 승인을 비동기 잡으로
 
-상태: `Proposed — 방향 확정(비동기 잡, 2026-12-04 오너) · 세부 D1~D4 오너 결정 대기`
+상태: `구현 완료 — D1~D4 전부 A 채택(2026-12-04 오너), SoT v1.9.1`
 정본 연결: [`../system-contract-sot.md`](../system-contract-sot.md) (v1.9.0 — **본 슬라이스가 개정을 요구함**), [`pending-candidate-identity-grouping-slice5-approval-orchestration-decisions.md`](pending-candidate-identity-grouping-slice5-approval-orchestration-decisions.md) (Slice 5 — 그룹 승인 오케스트레이션), [`async-generation-pad-decisions.md`](async-generation-pad-decisions.md) (비동기 잡 선례)
 작성: 2026-12-04
+
+## Owner decisions — 2026-12-04
+
+- **D1~D4 전부 추천안 A로 결정했다**(오너: "추천대로 전부 A로 진행"). 전용 worker, POST 202와 그룹 키 진행 조회, 자동 재시도 없음, 검토함 안 폴링이다.
+- 구현하면서 아래 두 가지를 이 문서의 서술과 다르게 했다. 결정의 뜻은 그대로다.
+  1. **잡 상태는 진행 문서에 얹지 않고 별도 컬렉션(`candidate_identity_group_approval_jobs`)에 둔다.** 잡만 있는 그룹을 "진행 문서가 있는 그룹"으로 읽으면 `approve_group`의 재구성 분기(`reconcile`)와 변경 계수가 달라진다. 컬렉션은 기존 승인 진행 서비스가 함께 소유한다. 그래서 project 파기와 탈퇴 파기 경로를 새 인자 없이 그대로 탄다.
+  2. **"화면을 떠났다 돌아와도 복원"은 이 탭에서 접수한 그룹 하나를 sessionStorage에 기억해서 한다.** 검토함을 열 때마다 그룹마다 조회를 보내지 않으려는 것이다. 다른 탭이나 기기에서 접수한 승인은 다시 누르면 서버가 같은 활성 잡을 돌려주므로 이어서 볼 수 있다.
 
 ## Decision needed
 
