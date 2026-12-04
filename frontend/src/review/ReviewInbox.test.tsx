@@ -125,7 +125,27 @@ function renderInbox(path = "/projects/p1/review") {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.sessionStorage.clear();
 });
+
+/** The 202 a group approval POST answers (2026-12-04 async job, D2=A). */
+function queuedApproval(overrides: Record<string, unknown> = {}) {
+  return {
+    group_id: "g-1", status: "queued", error: null, error_detail: null,
+    expected_revision: 3, canonical_memory_id: null, steps: [],
+    idempotent_replay: null, queued_at: "2026-12-04T05:00:00+00:00",
+    finished_at: null, ...overrides,
+  };
+}
+
+/** The poll's view of a pass the worker finished. */
+function doneApproval(steps: unknown[], overrides: Record<string, unknown> = {}) {
+  return queuedApproval({
+    status: "done", canonical_memory_id: "m-1", steps,
+    idempotent_replay: false, finished_at: "2026-12-04T05:01:00+00:00",
+    ...overrides,
+  });
+}
 
 describe("ReviewInbox", () => {
   it("renders candidate and gate-finding rows from the inbox payload", async () => {
@@ -442,18 +462,13 @@ describe("ReviewInbox — 정체성 그룹", () => {
   it("approves a group with the revision the read surface gave it, then re-reads", async () => {
     const fetchMock = mockFetch(
       { body: mixedInbox() },
-      {
-        body: {
-          group_id: "g-1", expected_revision: 3, canonical_memory_id: "m-1",
-          steps: [
+      { status: 202, body: queuedApproval() },
+      { body: doneApproval([
             { candidate_id: "c1", status: "applied", action: "create",
               memory_id: "m-1", version: 1, error: null },
             { candidate_id: "c2", status: "applied", action: "add_evidence",
               memory_id: "m-1", version: 2, error: null },
-          ],
-          idempotent_replay: false,
-        },
-      },
+          ]) },
       { body: inboxBody({ items: [], gate_findings: [] }) },
     );
     renderInbox();
@@ -472,10 +487,16 @@ describe("ReviewInbox — 정체성 그룹", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
       expected_revision: 3,
     });
+    // 접수 직후 한 번 진행을 읽는다 — 워커가 끝낸 패스면 바로 결과다.
     expect(fetchMock.mock.calls[2][0]).toBe(
+      "/api/projects/p1/analysis/review-inbox/groups/g-1/approval",
+    );
+    expect(fetchMock.mock.calls[3][0]).toBe(
       "/api/projects/p1/analysis/review-inbox",
     );
     expect(screen.getByText(/그룹 승인 — 반영 2건/)).toBeInTheDocument();
+    // 끝난 승인은 이어 보기 표식을 남기지 않는다.
+    expect(window.sessionStorage.getItem("review-inbox:approval:p1")).toBeNull();
     expect(screen.getByText("그룹 승인이 완료됐습니다.")).toBeInTheDocument();
     expect(screen.queryByText(/AI 판정 응답을 해석하지 못했습니다/)).toBeNull();
     expect(screen.queryByText(/후보를 순서대로 판정하고 있습니다/)).toBeNull();
@@ -514,18 +535,13 @@ describe("ReviewInbox — 정체성 그룹", () => {
     // 아무 말도 안 하면 사용자는 끝난 줄 안다 — 남은 조치가 보여야 한다.
     mockFetch(
       { body: mixedInbox() },
-      {
-        body: {
-          group_id: "g-1", expected_revision: 3, canonical_memory_id: "m-1",
-          steps: [
+      { status: 202, body: queuedApproval() },
+      { body: doneApproval([
             { candidate_id: "c1", status: "applied", action: "create",
               memory_id: "m-1", version: 1, error: null },
             { candidate_id: "c2", status: "failed", action: null,
               memory_id: null, version: null, error: "InvalidJudgeResult" },
-          ],
-          idempotent_replay: false,
-        },
-      },
+          ]) },
       { body: mixedInbox() },
     );
     renderInbox();
@@ -549,18 +565,13 @@ describe("ReviewInbox — 정체성 그룹", () => {
     // 사용자가 대기열을 안 본다.
     mockFetch(
       { body: mixedInbox() },
-      {
-        body: {
-          group_id: "g-1", expected_revision: 3, canonical_memory_id: "m-1",
-          steps: [
+      { status: 202, body: queuedApproval() },
+      { body: doneApproval([
             { candidate_id: "c1", status: "applied", action: "create",
               memory_id: "m-1", version: 1, error: null },
             { candidate_id: "c2", status: "conflict", action: null,
               memory_id: null, version: null, error: null },
-          ],
-          idempotent_replay: false,
-        },
-      },
+          ]) },
       { body: mixedInbox() },
     );
     renderInbox();
@@ -602,20 +613,15 @@ describe("ReviewInbox — 정체성 그룹", () => {
           ],
           gate_findings: [],
         }) },
-      {
-        body: {
-          group_id: "g-1", expected_revision: 3, canonical_memory_id: "m-1",
-          steps: [
+      { status: 202, body: queuedApproval() },
+      { body: doneApproval([
             { candidate_id: "c1", status: "applied", action: "create",
               memory_id: "m-1", version: 1, error: null },
             { candidate_id: "c2", status: "failed", action: null,
               memory_id: null, version: null, error: "InvalidJudgeResult" },
             { candidate_id: "c3", status: "pending", action: null,
               memory_id: null, version: null, error: null },
-          ],
-          idempotent_replay: false,
-        },
-      },
+          ]) },
       { body: inboxBody({ items: [], gate_findings: [] }) },
     );
     renderInbox();
@@ -651,6 +657,101 @@ describe("ReviewInbox — 정체성 그룹", () => {
     // 경고를 달아도 그룹 액션은 막지 않는다 — 서버가 contradicted 를 거절·승인
     // 대상으로 받는다(읽기면 정본과 같은 순서).
     expect(screen.getByRole("button", { name: "그룹 승인" })).toBeEnabled();
+  });
+
+  // 2026-12-04 비동기 잡(D2·D4=A): 동기 승인이 프록시 100초를 넘겨 524 를 냈다.
+  // 화면은 202 접수 뒤 진행을 따라 읽는다.
+  it("follows a running approval until the worker finishes it", async () => {
+    // under-strict: 202 를 결과로 읽거나 한 번 읽고 멈추면 결과 상자가 안 뜬다.
+    // over-strict: 첫 조회를 간격만큼 미루면 빠른 패스도 3초를 기다린다(첫 조회 즉시).
+    const applied = { candidate_id: "c1", status: "applied", action: "create",
+                      memory_id: "m-1", version: 1, error: null };
+    const pending = { candidate_id: "c2", status: "pending", action: null,
+                      memory_id: null, version: null, error: null };
+    const fetchMock = mockFetch(
+      { body: mixedInbox() },
+      { status: 202, body: queuedApproval() },
+      { body: queuedApproval({ status: "running", steps: [applied, pending] }) },
+      { body: doneApproval([applied, { ...pending, status: "applied",
+                                       action: "no_change" }]) },
+      { body: inboxBody({ items: [], gate_findings: [] }) },
+    );
+    renderInbox();
+    const approve = await screen.findByRole("button", { name: "그룹 승인" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(approve);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("진행: 반영 1건 / 후보 2건")).toBeInTheDocument();
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(
+        "후보를 순서대로 판정하고 있습니다",
+      );
+      expect(window.sessionStorage.getItem("review-inbox:approval:p1")).toBe("g-1");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2900); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() =>
+      expect(screen.getByText("그룹 승인이 완료됐습니다.")).toBeInTheDocument(),
+    );
+    expect(fetchMock.mock.calls[3][0]).toBe(
+      "/api/projects/p1/analysis/review-inbox/groups/g-1/approval",
+    );
+    expect(screen.queryByText(/후보를 순서대로 판정하고 있습니다/)).toBeNull();
+  });
+
+  it("explains a pass that could not run and re-reads the inbox", async () => {
+    const fetchMock = mockFetch(
+      { body: mixedInbox() },
+      { status: 202, body: queuedApproval() },
+      { body: queuedApproval({ status: "done", error: "revision_mismatch",
+                               error_detail: "expected revision 3 but the group is at revision 4" }) },
+      { body: mixedInbox() },
+    );
+    renderInbox();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "그룹 승인" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "그룹이 그 사이 바뀌어 승인을 시작하지 않았습니다",
+    );
+    expect(fetchMock.mock.calls[3][0]).toBe("/api/projects/p1/analysis/review-inbox");
+    expect(screen.queryByText(/그룹 승인 — 반영/)).toBeNull();
+  });
+
+  it("shows the result of an approval that finished while the page was closed", async () => {
+    window.sessionStorage.setItem("review-inbox:approval:p1", "g-1");
+    const fetchMock = mockFetch(
+      // 이어 보기 조회가 먼저 나가고, 이어서 목록을 읽는다.
+      { body: doneApproval([
+        { candidate_id: "c1", status: "applied", action: "create",
+          memory_id: "m-1", version: 1, error: null },
+      ]) },
+      { body: inboxBody({ items: [], gate_findings: [] }) },
+      { body: inboxBody({ items: [], gate_findings: [] }) },
+    );
+    renderInbox();
+
+    await waitFor(() =>
+      expect(screen.getByText("그룹 승인이 완료됐습니다.")).toBeInTheDocument(),
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/projects/p1/analysis/review-inbox/groups/g-1/approval",
+    );
+    expect(window.sessionStorage.getItem("review-inbox:approval:p1")).toBeNull();
+  });
+
+  it("does not poll any group when nothing was submitted from this tab", async () => {
+    // over-strict: 검토함을 열 때마다 그룹별 조회를 보내지 않는다.
+    const fetchMock = mockFetch({ body: mixedInbox() });
+    renderInbox();
+    await screen.findByText(/같은 대상으로 묶였습니다/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces a stale-revision 409 and keeps the group on screen", async () => {

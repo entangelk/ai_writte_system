@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { buildEntries, type InboxEntry } from "./reviewEntries";
 import {
@@ -7,11 +7,12 @@ import {
   correctIdentityGroupName,
   describeApiError,
   dismissGateFinding,
+  getIdentityGroupApproval,
   listReviewInbox,
   rejectCandidate,
   rejectIdentityGroup,
   resolveGateFinding,
-  type IdentityGroupApproveResult,
+  type IdentityGroupApprovalState,
   type IdentityGroupRejectResult,
   type ReviewAffordance,
   type ReviewInboxItem,
@@ -70,10 +71,37 @@ function findAffordance(
 
 /** The last group action's outcome, kept across the reload that follows it. */
 type GroupOutcome =
-  | { kind: "approve"; groupId: string; result: IdentityGroupApproveResult }
+  | { kind: "approve"; groupId: string; result: IdentityGroupApprovalState }
   | { kind: "reject"; groupId: string; result: IdentityGroupRejectResult };
 
-function GroupApprovalProgress() {
+// 그룹 승인은 백그라운드 잡이다(2026-12-04 브리프 D1~D4=A). 접수 직후 한 번,
+// 그 뒤로는 이 간격으로 진행을 읽는다.
+const APPROVAL_POLL_MS = 3000;
+
+// 화면을 떠났다 돌아와도 진행 중인 승인을 이어 보여 주기 위한 표식. 검토함을 열
+// 때마다 그룹별 조회를 보내지 않도록, 이 탭에서 접수한 그룹 하나만 기억한다.
+function approvalStorageKey(projectId: string): string {
+  return `review-inbox:approval:${projectId}`;
+}
+
+function isActiveApproval(state: IdentityGroupApprovalState): boolean {
+  return state.status === "queued" || state.status === "running";
+}
+
+// 패스가 아예 돌지 못한 사유(잡의 error). 멤버 판정 실패는 여기가 아니라
+// 결과 상자의 "실패" step 이다.
+const APPROVAL_JOB_ERRORS: Record<string, string> = {
+  revision_mismatch:
+    "그룹이 그 사이 바뀌어 승인을 시작하지 않았습니다. 목록을 다시 읽었으니 확인한 뒤 다시 승인하세요.",
+  not_found: "그룹을 찾지 못해 승인을 시작하지 않았습니다. 목록을 다시 읽었습니다.",
+  judge_not_configured: "AI 판정이 설정되지 않아 그룹을 승인할 수 없습니다.",
+  storage_unavailable:
+    "저장소에 일시적인 문제가 있었습니다. 이미 반영된 후보는 유지되며, 다시 승인하면 이어서 진행합니다.",
+  internal_error:
+    "승인 처리 중 오류가 났습니다. 이미 반영된 후보는 유지되며, 다시 승인하면 이어서 진행합니다.",
+};
+
+function GroupApprovalProgress({ state }: { state: IdentityGroupApprovalState | null }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   useEffect(() => {
@@ -84,20 +112,26 @@ function GroupApprovalProgress() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const appliedCount = state?.steps.filter((step) => step.status === "applied").length ?? 0;
   return (
     <div className="group-outcome">
       <p className="status-copy" role="status">
-        후보를 순서대로 판정하고 있습니다. AI가 후보를 정본과 비교하므로
-        수분이 걸릴 수 있습니다.
+        {state?.status === "queued"
+          ? "그룹 승인을 접수했습니다. 곧 판정을 시작합니다."
+          : "후보를 순서대로 판정하고 있습니다."}{" "}
+        AI가 후보를 정본과 비교하므로 수분이 걸릴 수 있습니다.
       </p>
       <p>경과 시간: {Math.floor(elapsedSeconds / 60)}분 {elapsedSeconds % 60}초</p>
+      {state !== null && state.steps.length > 0 && (
+        <p>진행: 반영 {appliedCount}건 / 후보 {state.steps.length}건</p>
+      )}
       {elapsedSeconds >= 60 && (
         <p className="status-copy" role="status">
           AI 응답을 기다리고 있습니다. 응답 지연이나 판정 재시도로 시간이 더 걸릴 수 있습니다.
         </p>
       )}
       <p className="status-copy">
-        처리 중 새로고침하면 먼저 반영된 후보만 목록에서 빠져 보일 수 있습니다.
+        승인은 서버에서 진행됩니다. 이 화면을 떠나도 멈추지 않고, 돌아오면 결과를 보여 줍니다.
       </p>
     </div>
   );
@@ -115,6 +149,16 @@ export function ReviewInbox() {
   // and a partial pass (conflict/failed/pending members) must not disappear
   // with it — "부분 실패는 성공처럼 닫지 않는다" lives here.
   const [outcome, setOutcome] = useState<GroupOutcome | null>(null);
+  const [approvalProgress, setApprovalProgress] =
+    useState<IdentityGroupApprovalState | null>(null);
+  // 화면을 떠나면 폴링만 멈춘다 — 승인 자체는 서버 잡이라 계속 진행된다.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
     if (projectId === undefined) {
@@ -122,6 +166,83 @@ export function ReviewInbox() {
     }
     const response = await listReviewInbox(projectId);
     setData(response);
+  }, [projectId]);
+
+  /**
+   * Follow a submitted group approval until the worker finishes it. The first
+   * read is immediate, later ones wait APPROVAL_POLL_MS. A finished pass becomes
+   * the page-level outcome; a pass that could not run at all becomes an error.
+   */
+  async function followApproval(
+    groupId: string,
+    initial: IdentityGroupApprovalState,
+  ): Promise<void> {
+    if (projectId === undefined) {
+      return;
+    }
+    const storageKey = approvalStorageKey(projectId);
+    window.sessionStorage.setItem(storageKey, groupId);
+    let state = initial;
+    let polled = false;
+    try {
+      setApprovalProgress(state);
+      while (isActiveApproval(state)) {
+        if (polled) {
+          await new Promise((resolve) => window.setTimeout(resolve, APPROVAL_POLL_MS));
+        }
+        polled = true;
+        if (!alive.current) {
+          return;
+        }
+        state = await getIdentityGroupApproval(projectId, groupId);
+        if (!alive.current) {
+          return;
+        }
+        setApprovalProgress(state);
+      }
+    } finally {
+      if (alive.current) {
+        setApprovalProgress(null);
+      }
+    }
+    window.sessionStorage.removeItem(storageKey);
+    if (state.status !== "done") {
+      return;
+    }
+    if (state.error !== null) {
+      await load();
+      throw new Error(
+        APPROVAL_JOB_ERRORS[state.error] ??
+          `${state.error}${state.error_detail ? `: ${state.error_detail}` : ""}`,
+      );
+    }
+    setOutcome({ kind: "approve", groupId, result: state });
+  }
+
+  // 이 탭에서 접수한 승인이 화면을 떠난 사이 진행 중이거나 끝났다면 이어서 보여 준다.
+  useEffect(() => {
+    if (projectId === undefined) {
+      return;
+    }
+    const groupId = window.sessionStorage.getItem(approvalStorageKey(projectId));
+    if (groupId === null) {
+      return;
+    }
+    void getIdentityGroupApproval(projectId, groupId)
+      .then((state) => {
+        if (!alive.current) {
+          return;
+        }
+        if (state.status === null) {
+          window.sessionStorage.removeItem(approvalStorageKey(projectId));
+          return;
+        }
+        return runAction(`group-confirm:${groupId}`, () => followApproval(groupId, state));
+      })
+      .catch(() => {
+        // 조회 실패는 조용히 둔다 — 다시 승인을 누르면 서버가 같은 잡을 돌려준다.
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
   useEffect(() => {
@@ -376,16 +497,13 @@ export function ReviewInbox() {
               disabled={busy !== null}
               onClick={() =>
                 runAction(`group-confirm:${group.group_id}`, async () => {
-                  const result = await approveIdentityGroup(
+                  // 202 접수 — 판정은 서버 잡이 하고 화면은 진행을 따라 읽는다.
+                  const accepted = await approveIdentityGroup(
                     projectId!,
                     group.group_id,
                     group.group_revision,
                   );
-                  setOutcome({
-                    kind: "approve",
-                    groupId: group.group_id,
-                    result,
-                  });
+                  await followApproval(group.group_id, accepted);
                 })
               }
             >
@@ -476,7 +594,9 @@ export function ReviewInbox() {
 
       {groupOutcomePanel()}
 
-      {busy?.startsWith("group-confirm:") && <GroupApprovalProgress key={busy} />}
+      {busy?.startsWith("group-confirm:") && (
+        <GroupApprovalProgress key={busy} state={approvalProgress} />
+      )}
 
       {loading ? (
         <p className="status-copy">검토 항목을 불러오는 중…</p>

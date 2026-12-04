@@ -1228,12 +1228,25 @@ export interface IdentityGroupApproveStep {
   error: string | null;
 }
 
-export interface IdentityGroupApproveResult {
+/**
+ * A group approval runs as a background job (2026-12-04 brief D1~D4=A): the
+ * POST answers 202 with this state, and the worker fills it in. `status` is
+ * `null` for a group that was never submitted, `queued`/`running` while the
+ * worker owns it and `done` at the end. `error` is a pass that could not run at
+ * all (`revision_mismatch`, `not_found`, …); a member whose AI judgement failed
+ * is a `failed` step instead, exactly as in the synchronous era.
+ */
+export interface IdentityGroupApprovalState {
   group_id: string;
-  expected_revision: number;
+  status: "queued" | "running" | "done" | null;
+  error: string | null;
+  error_detail: string | null;
+  expected_revision: number | null;
   canonical_memory_id: string | null;
   steps: IdentityGroupApproveStep[];
-  idempotent_replay: boolean;
+  idempotent_replay: boolean | null;
+  queued_at: string | null;
+  finished_at: string | null;
 }
 
 export function correctIdentityGroupName(projectId: string, groupId: string, expectedRevision: number, name: string): Promise<{ group_id: string; group_revision: number; corrected_ids: string[] }> {
@@ -1259,13 +1272,22 @@ export function approveIdentityGroup(
   projectId: string,
   groupId: string,
   expectedRevision: number,
-): Promise<IdentityGroupApproveResult> {
+): Promise<IdentityGroupApprovalState> {
   return request(
     `/projects/${projectId}/analysis/review-inbox/groups/${groupId}/approve`,
     {
       method: "POST",
       body: JSON.stringify({ expected_revision: expectedRevision }),
     },
+  );
+}
+
+export function getIdentityGroupApproval(
+  projectId: string,
+  groupId: string,
+): Promise<IdentityGroupApprovalState> {
+  return request(
+    `/projects/${projectId}/analysis/review-inbox/groups/${groupId}/approval`,
   );
 }
 

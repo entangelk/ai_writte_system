@@ -55,10 +55,22 @@ def _mutating_routes(app) -> dict[tuple[str, str], str]:
     return bodies
 
 
+#: 기록이 route 가 아니라 **워커 실행부**에 있는 경로(2026-12-04 그룹 승인 비동기
+#: 잡). route 는 202 로 접수만 하고, 패스가 끝난 뒤 워커가 같은 리터럴로 1행을
+#: 남긴다. 가드는 그 실행부 소스를 route 본문에 덧붙여 같은 두 방향으로 문다.
+_RECORDED_BY_WORKER: dict[tuple[str, str], Path] = {
+    ("/projects/{project_id}/analysis/review-inbox/groups/{group_id}/approve",
+     "post"): Path(actions_module.__file__).resolve().parents[1]
+    / "analysis" / "identity_group_approval_runner.py",
+}
+
+
 class ActivityActionClassificationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.routes = _mutating_routes(create_app())
+        for operation, worker in _RECORDED_BY_WORKER.items():
+            cls.routes[operation] += worker.read_text(encoding="utf-8")
 
     def test_every_mutating_operation_is_classified(self) -> None:
         """새 mutating route 는 `logged` 또는 `excluded(사유)` 로 등재돼야 한다."""
