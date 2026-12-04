@@ -1624,6 +1624,8 @@ class SpineEnvelopeKeyTest(unittest.TestCase):
             "finalized_at",
             "analysis_status",
             "analysis_snapshot_id",
+            # 2026-12-04(D5=A): 편집기가 진행 중인 분석의 실행 조회를 이어 가는 열쇠.
+            "analysis_job_id",
         }
 
         self.assertEqual(set(self.draft), expected)

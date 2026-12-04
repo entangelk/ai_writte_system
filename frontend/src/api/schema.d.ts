@@ -807,7 +807,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get Analysis Run */
+        get: operations["get_analysis_run_projects__project_id__analysis_jobs__job_id__run_get"];
         put?: never;
         /** Run Analysis Job */
         post: operations["run_analysis_job_projects__project_id__analysis_jobs__job_id__run_post"];
@@ -2214,6 +2215,8 @@ export interface components {
         };
         /** DraftPayload */
         DraftPayload: {
+            /** Analysis Job Id */
+            analysis_job_id?: string | null;
             /** Analysis Snapshot Id */
             analysis_snapshot_id?: string | null;
             /** Analysis Status */
@@ -6805,12 +6808,10 @@ export interface operations {
             };
         };
     };
-    run_analysis_job_projects__project_id__analysis_jobs__job_id__run_post: {
+    get_analysis_run_projects__project_id__analysis_jobs__job_id__run_get: {
         parameters: {
             query?: never;
-            header?: {
-                "X-Confirm-Duplicate"?: string | null;
-            };
+            header?: never;
             path: {
                 project_id: string;
                 job_id: string;
@@ -6830,13 +6831,76 @@ export interface operations {
                     };
                 };
             };
-            /** @description Bad Request */
-            400: {
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The canonical store is unreachable or failing. Recover it and retry the same request; the request itself needs no change. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+        };
+    };
+    run_analysis_job_projects__project_id__analysis_jobs__job_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Confirm-Duplicate"?: string | null;
+            };
+            path: {
+                project_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Unauthorized */
@@ -6875,15 +6939,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetailResponse"];
                 };
             };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetailResponse"];
-                };
-            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -6895,15 +6950,6 @@ export interface operations {
             };
             /** @description Too Many Requests */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetailResponse"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };

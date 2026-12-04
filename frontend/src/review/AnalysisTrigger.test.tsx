@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -50,9 +50,30 @@ const JOB_FAILED = {
     idempotent_replay: true,
   },
 };
-const runResult = (n: number) => ({
-  body: { job: { id: "j1", status: "succeeded" }, candidates: Array.from({ length: n }, () => ({})) },
-});
+// 분석 실행(2026-12-04 D4=A): `/run` 은 202 로 실행 상태를 준다. 테스트 대부분은
+// 이미 끝난(done) 상태를 돌려 폴링 없이 결과를 본다 — 폴링은 아래 전용 셀이 본다.
+function runState(
+  status: "queued" | "running" | "done" | null,
+  job: Record<string, unknown> = { id: "j1", status: "succeeded" },
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    status: 202,
+    body: {
+      job_id: job.id,
+      status,
+      error: null,
+      error_detail: null,
+      job,
+      candidate_count: null,
+      queued_at: null,
+      finished_at: null,
+      ...extra,
+    },
+  };
+}
+const runResult = (n: number, jobId = "j1") =>
+  runState("done", { id: jobId, status: "succeeded" }, { candidate_count: n });
 
 function renderTrigger(
   props: Partial<React.ComponentProps<typeof AnalysisTrigger>> = {},
@@ -233,7 +254,7 @@ describe("AnalysisTrigger", () => {
       { body: { job: { id: "j1", status: "succeeded" }, idempotent_replay: true } },
       CATALOG_FULL, VERSION_DETAIL,
       { body: { job: { id: "j2", status: "pending" }, idempotent_replay: false } },
-      { body: { job: { id: "j2", status: "succeeded" }, candidates: [{}] } },
+      runResult(1, "j2"),
     );
     renderTrigger();
     await userEvent.click(runButton());
@@ -258,7 +279,7 @@ describe("AnalysisTrigger", () => {
       CATALOG_FULL, VERSION_DETAIL,
       { body: { job: { id: "j2", status: "failed" }, idempotent_replay: true } },
       { body: { id: "j2", status: "pending" } },
-      { body: { job: { id: "j2", status: "succeeded" }, candidates: [{}] } },
+      runResult(1, "j2"),
     );
     renderTrigger();
     await userEvent.click(runButton());
@@ -276,18 +297,13 @@ describe("AnalysisTrigger", () => {
     expect(await screen.findByText(/1개 검토 후보가 생성/)).toBeInTheDocument();
   });
 
-  it("treats a 200 failed run envelope as an error instead of an empty success", async () => {
-    mockFetch(CATALOG_FULL, VERSION_DETAIL, JOB_CREATED, {
-      body: {
-        job: {
-          id: "j1",
-          status: "failed",
-          failure_reason: "source_invalid",
-          failure_detail: "source_ref not found",
-        },
-        candidates: [],
-      },
-    });
+  it("treats a finished failed run as an error instead of an empty success", async () => {
+    mockFetch(CATALOG_FULL, VERSION_DETAIL, JOB_CREATED, runState("done", {
+      id: "j1",
+      status: "failed",
+      failure_reason: "source_invalid",
+      failure_detail: "source_ref not found",
+    }));
     renderTrigger();
     await userEvent.click(runButton());
 
@@ -325,30 +341,79 @@ describe("AnalysisTrigger", () => {
     expect(screen.getByText(/보관된 원고는 분석할 수 없습니다/)).toBeInTheDocument();
   });
 
-  it("shows a manual review path only for a 524 after the run started", async () => {
-    // Under-strict: 524 must not claim the server job failed or invite another
-    // paid run. Over-strict: the 502 test below still requires normal errors.
-    const fetchMock = mockFetch(
-      CATALOG_FULL, VERSION_DETAIL, JOB_CREATED,
-      { status: 524, body: { detail: "A timeout occurred" } },
-    );
+  it("follows an accepted run until the worker finishes it", async () => {
+    // 2026-12-04 D4=A — 프록시 100초를 넘던 동기 실행의 처방. 첫 조회는 곧바로,
+    // 다음은 간격 뒤다. under-strict: 접수(queued)를 완료로 읽으면 후보 수가 안 맞고,
+    // over-strict: 기다리지 않으면 둘째 조회가 없다.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetchMock = mockFetch(
+        CATALOG_FULL, VERSION_DETAIL, JOB_CREATED,
+        runState("queued", { id: "j1", status: "pending" }),
+        { body: runState("running", { id: "j1", status: "running" }).body },
+        { body: runResult(4).body },
+      );
+      const onStatusChange = vi.fn();
+      renderTrigger({ onStatusChange });
+      fireEvent.click(runButton());
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+      expect(fetchMock.mock.calls[4][0]).toBe("/api/projects/p1/analysis/jobs/j1/run");
+      expect(fetchMock.mock.calls[4][1]?.method ?? "GET").toBe("GET");
+      expect(screen.getByRole("status")).toHaveTextContent("서버에서 계속됩니다");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(await screen.findByText(/4개 검토 후보가 생성/)).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(6);
+      expect(onStatusChange.mock.calls.map(([status]) => status)).toEqual([
+        "running",
+        "complete",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resumes an analysis the server is still running (final save, revisit)", async () => {
+    const fetchMock = mockFetch({ body: runResult(2, "j9").body });
     const onStatusChange = vi.fn();
-    renderTrigger({ onStatusChange });
+    renderTrigger({ resumeJobId: "j9", onStatusChange });
+
+    expect(await screen.findByText(/2개 검토 후보가 생성/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/projects/p1/analysis/jobs/j9/run");
+    expect(onStatusChange.mock.calls.map(([status]) => status)).toEqual([
+      "running",
+      "complete",
+    ]);
+  });
+
+  it("names an interrupted analysis and offers to run it again", async () => {
+    mockFetch(CATALOG_FULL, VERSION_DETAIL, JOB_CREATED, runState("done", {
+      id: "j1", status: "failed", failure_reason: "interrupted",
+      failure_detail: "the analysis run was interrupted",
+    }));
+    renderTrigger();
     await userEvent.click(runButton());
 
-    expect(await screen.findByText(/응답이 늦어지고 있습니다/)).toBeInTheDocument();
-    expect(screen.getByText(/검토함을 새로고침/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /검토함에서 확인/ }))
-      .toHaveAttribute("href", "/projects/p1/review");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "다시 분석" })).not.toBeInTheDocument();
-    expect(runButton()).toBeDisabled();
-    expect(onStatusChange.mock.calls.map(([status]) => status)).toEqual(["running"]);
-    expect(fetchMock).toHaveBeenCalledTimes(4); // no automatic GET polling
+    expect(await screen.findByRole("alert"))
+      .toHaveTextContent("서버가 재시작되면서 분석이 중단되었습니다");
+    expect(screen.getByRole("button", { name: "다시 분석" })).toBeInTheDocument();
+  });
+
+  it("explains a run that could not start on the server", async () => {
+    mockFetch(CATALOG_FULL, VERSION_DETAIL, JOB_CREATED, runState(
+      "done", { id: "j1", status: "pending" },
+      { error: "runner_not_configured", error_detail: "analysis runner is not configured" },
+    ));
+    renderTrigger();
+    await userEvent.click(runButton());
+
+    expect(await screen.findByRole("alert"))
+      .toHaveTextContent("분석 실행기가 구성되어 있지 않습니다");
   });
 
   it("keeps a pre-run 524 as an error because no analysis run started", async () => {
-    // Over-strict guard: only /run may become the delayed notice.
+    // A proxy timeout before the run was accepted is an ordinary error.
     const fetchMock = mockFetch(
       CATALOG_FULL, VERSION_DETAIL,
       { status: 524, body: { detail: "A timeout occurred" } },
@@ -357,7 +422,6 @@ describe("AnalysisTrigger", () => {
     await userEvent.click(runButton());
 
     expect(await screen.findByRole("alert")).toHaveTextContent("524");
-    expect(screen.queryByText(/응답이 늦어지고 있습니다/)).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 

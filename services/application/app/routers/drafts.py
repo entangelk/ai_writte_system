@@ -112,6 +112,7 @@ def register_drafts(
             "finalized_at": draft.finalized_at,
             "analysis_status": None if job is None else str(job.status),
             "analysis_snapshot_id": None if job is None else job.snapshot_id,
+            "analysis_job_id": None if job is None else job.id,
         }
 
     def _version_meta_payload(version) -> dict[str, object]:

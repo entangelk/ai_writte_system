@@ -1442,8 +1442,6 @@ export function describeWritingError(err: unknown): {
   };
 }
 
-export class AnalysisRunResponseDelayed extends Error {}
-
 // Analysis trigger (review candidates). The jobs create/run endpoints are
 // untyped (dict responses), so these shapes are hand-declared (v1.6.94 precedent
 // for review reads). Running a job extracts needs_review candidates for the
@@ -1453,6 +1451,28 @@ interface AnalysisJobRef {
   status: string;
   failure_reason?: string | null;
   failure_detail?: string | null;
+}
+
+// 분석 실행 비동기 잡(2026-12-04 브리프 D4=A). `/run` 은 202 로 접수만 하고, 이 조회가
+// 워커의 진행을 알린다. `status` 는 실행 요청의 큐 상태이고 `done` 은 정체성 판정까지
+// 끝난 뒤다. `null` 은 접수된 적 없음. 실행 자체가 돌지 못한 사유는 `error`, 분석이
+// 돌다 실패한 것은 `job.failure_reason` 이 말한다.
+export interface AnalysisRunState {
+  job_id: string;
+  status: "queued" | "running" | "done" | null;
+  error: string | null;
+  error_detail: string | null;
+  job: AnalysisJobRef;
+  candidate_count: number | null;
+  queued_at: string | null;
+  finished_at: string | null;
+}
+
+export function getAnalysisRun(
+  projectId: string,
+  jobId: string,
+): Promise<AnalysisRunState> {
+  return request(`/projects/${projectId}/analysis/jobs/${jobId}/run`);
 }
 
 // Analysis anchors candidates to source_refs; without a catalog the extraction
@@ -1514,7 +1534,7 @@ export async function analyzeVersion(
   reanalysisKey?: string,
 ): Promise<
   | { reanalysisRequired: true }
-  | { reanalysisRequired: false; jobId: string; candidateCount: number; sourceRefsCreated: number }
+  | { reanalysisRequired: false; jobId: string; run: AnalysisRunState; sourceRefsCreated: number }
 > {
   const sourceRefsCreated = await ensureSourceRefCatalog(
     projectId,
@@ -1548,32 +1568,16 @@ export async function analyzeVersion(
     }
   }
   // 유료 동작은 이 `/run` 하나다 — job 생성과 재시도 준비는 provider 를 부르지
-  // 않으므로 무료다(8.0 B4).
-  let run: { job: AnalysisJobRef; candidates: unknown[] };
-  try {
-    run = await request<{ job: AnalysisJobRef; candidates: unknown[] }>(
-      `/projects/${projectId}/analysis/jobs/${created.job.id}/run`,
-      { method: "POST", headers: billableHeaders(options) },
-    );
-  } catch (err) {
-    // A proxy 524 says only that the response was late. The already-created
-    // job may still finish, so the UI must not call it failed or re-run it.
-    if (err instanceof ApiError && err.status === 524) {
-      throw new AnalysisRunResponseDelayed();
-    }
-    throw err;
-  }
-  if (run.job.status !== "succeeded") {
-    throw new ApiError(
-      409,
-      run.job.failure_detail ??
-        `분석이 완료되지 않았습니다 (상태: ${run.job.status}).`,
-    );
-  }
+  // 않으므로 무료다(8.0 B4). 2026-12-04부터 접수(202)만 한다 — 결과는 호출부가
+  // `getAnalysisRun` 으로 기다린다(프록시 100초 상한을 넘던 동기 실행의 처방).
+  const run = await request<AnalysisRunState>(
+    `/projects/${projectId}/analysis/jobs/${created.job.id}/run`,
+    { method: "POST", headers: billableHeaders(options) },
+  );
   return {
     reanalysisRequired: false,
     jobId: created.job.id,
-    candidateCount: run.candidates.length,
+    run,
     sourceRefsCreated,
   };
 }

@@ -600,6 +600,9 @@ class DraftPayload(BaseModel):
     finalized_at: datetime | None = None
     analysis_status: str | None = None
     analysis_snapshot_id: str | None = None
+    # 분석 실행 비동기 잡(2026-12-04 D5=A): 편집기가 다시 들어와도 진행 중인 분석의
+    # 실행 조회(``GET …/analysis/jobs/{job_id}/run``)를 이어 가는 열쇠.
+    analysis_job_id: str | None = None
 
 
 class ScenePayload(BaseModel):

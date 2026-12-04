@@ -2057,12 +2057,92 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
     await userEvent.click(screen.getByRole("button", { name: "최종 저장·분석" }));
 
     expectOnly(status, ANALYSIS_LABELS, "분석 진행 중");
-    expect(screen.getByRole("button", { name: "최종 저장·분석 중…" })).toBeDisabled();
+    // 2026-12-04 D5=A: 요청이 기다리는 것은 저장뿐이다(분석은 서버에서 따로 돈다).
+    expect(screen.getByRole("button", { name: "최종 저장 중…" })).toBeDisabled();
     expect(screen.queryByText("최종 저장과 분석이 완료되었습니다")).not.toBeInTheDocument();
 
     release?.(response(finalizeResponse(version2, "succeeded")));
     expect(await screen.findByText("최종 저장과 분석이 완료되었습니다")).toBeInTheDocument();
     expectOnly(status, ANALYSIS_LABELS, "분석 완료");
+  });
+
+  it("분석이 접수만 된 최종 저장: 저장 완료를 먼저 알리고, 분석이 끝나면 완료로 바꾼다", async () => {
+    // 2026-12-04 브리프 D5=A. 동기 분석이 프록시 100초를 넘겨 이미 끝난 저장이 524
+    // 실패로 보이던 결함의 처방 — 저장과 분석이 두 단계로 나뉜다.
+    // under-strict: 접수(pending)를 완료로 읽으면 첫 단정이 문다.
+    // over-strict: 분석 완료 뒤에도 진행 중 문장이 남으면 마지막 단정이 문다.
+    const fetchMock = mockFetch(
+      { body: project },
+      { body: draft },
+      { body: { versions: [version1] } },
+      { body: detail(version1, "본문") },
+      finalizeResponse(version2, "pending"),
+      {
+        body: {
+          job_id: "aj1", status: "done", error: null, error_detail: null,
+          job: { id: "aj1", status: "succeeded" }, candidate_count: 3,
+          queued_at: null, finished_at: null,
+        },
+      },
+      {
+        body: {
+          ...draft,
+          finalized_snapshot_id: "s2",
+          analysis_snapshot_id: "s2",
+          analysis_status: "succeeded",
+          analysis_job_id: "aj1",
+        },
+      },
+    );
+
+    renderEditor();
+    const status = await screen.findByLabelText("작업 상태");
+    await userEvent.click(screen.getByRole("button", { name: "최종 저장·분석" }));
+
+    expect(
+      await screen.findByText("최종 저장과 분석이 완료되었습니다"),
+    ).toBeInTheDocument();
+    const runCall = fetchMock.mock.calls.find(
+      (call) => typeof call[0] === "string" && call[0].endsWith("/analysis/jobs/aj1/run"),
+    );
+    expect(runCall).toBeDefined();
+    expectOnly(status, FINALITY_LABELS, "최종 저장됨");
+    expectOnly(status, ANALYSIS_LABELS, "분석 완료");
+    expect(
+      screen.queryByText("최종 저장이 완료되었습니다. 분석은 서버에서 진행 중입니다."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("분석이 진행 중인 장면에 다시 들어오면 그 분석을 이어서 기다린다", async () => {
+    const running = {
+      ...draft,
+      finalized_snapshot_id: "s1",
+      analysis_snapshot_id: "s1",
+      analysis_status: "running",
+      analysis_job_id: "aj7",
+    };
+    const fetchMock = mockFetch(
+      { body: project },
+      { body: running },
+      { body: { versions: [version1] } },
+      { body: detail(version1, "본문") },
+      {
+        body: {
+          job_id: "aj7", status: "done", error: null, error_detail: null,
+          job: { id: "aj7", status: "succeeded" }, candidate_count: 1,
+          queued_at: null, finished_at: null,
+        },
+      },
+      { body: { ...running, analysis_status: "succeeded" } },
+    );
+
+    renderEditor();
+    const status = await screen.findByLabelText("작업 상태");
+
+    await waitFor(() => expectOnly(status, ANALYSIS_LABELS, "분석 완료"));
+    expect(fetchMock.mock.calls.some(
+      (call) => typeof call[0] === "string" && call[0].endsWith("/analysis/jobs/aj7/run"),
+    )).toBe(true);
   });
 
   it("저장본이 없는 첫 최종 저장도 요청 중에는 분석 진행으로 표시한다", async () => {
