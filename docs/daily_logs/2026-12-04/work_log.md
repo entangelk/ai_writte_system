@@ -160,3 +160,36 @@
   - `review/AnalysisTrigger.tsx`: 접수 뒤 첫 조회는 곧바로, 이후 3초 간격. `resumeJobId`로 진행 중인 분석을 이어서 기다린다. 중단·실행 실패 사유별 문장.
   - `drafts/DraftEditor.tsx`: 최종 저장은 저장 완료를 먼저 알리고("분석은 서버에서 진행 중"), 분석이 끝나면 완료·수동 필요 문장으로 바꾼다. OpenAPI 타입 재생성.
 - 문서: SoT v1.9.2(변경 이력 행 + 분석 실행·실패 사유 계약 문단 보강), 브리프 상태·결정 기록, plans 색인, README 계약 버전, CHANGELOG, HANDOFF.
+
+### 검증
+
+- 백엔드 전체 3,197개 통과·1개 건너뜀(실 Mongo 셀 포함).
+- 실 Mongo(test-mongo) 실행 요청 셀(왕복·활성 요청 흡수·끝난 요청 재접수·lease claim·빼앗긴 lease의 fencing·파기)이 `tests/test_analysis_run_async.py`에서 인메모리와 같은 계약으로 통과했다(파일 27개 셀).
+- 프런트 전체 44개 파일 548개 통과, 빌드 완료.
+- 변이는 체크포인트 커밋 뒤 하나씩 적용하고 `git checkout`으로 원복했다. 원복 후 매번 `git status`가 비어 있었다.
+
+| 변이 | 위치 | 실패한 셀 |
+|---|---|---|
+| 실패한 실행도 과금(`succeeded_here` 조건 제거) | `analysis/run_worker.py` `execute` | `AnalysisRunWorkerTest::test_a_failed_analysis_is_done_on_the_job_and_not_charged` |
+| `running` 잡을 `interrupted`로 닫지 않음 | 같은 함수 | `AnalysisRunWorkerTest::test_an_interrupted_job_is_closed_not_rerun_and_retryable_at_once` |
+| `interrupted`에도 `failed_at`을 찍음(쿨다운) | `analysis/service.py` `mark_job_interrupted` | 같은 셀 |
+| 실행 상태가 잡 종료를 요청보다 앞세움(판정 중인데 `done`) | `routers/analysis.py` `_analysis_run_state` | `AnalysisRunApiStateTest::test_the_run_state_stays_running_until_judging_ends` |
+| POST가 끝난 잡도 다시 접수 | `routers/analysis.py` `/run` | `test_analysis_run_endpoint_replays_terminal_and_closes_stranded_running` |
+| 최종 저장이 분석을 접수하지 않음 | `routers/drafts.py` finalize | `test_s1_s2_finalize_saves_now_and_analyses_in_the_worker` |
+| 과금 다리가 `confirmed`를 버림 | `quota/enforcement.py` `AnalysisRunCharger` | `AnalysisRunChargerTest::test_confirmed_intent_is_a_new_row_and_plain_resend_folds` |
+| 과금 리터럴을 `analysis_extract`로 고정 | 같은 곳 | `test_the_worker_charges_the_finalize_under_its_own_literal_and_key` |
+| Mongo claim에서 lease 조건 제거 | `analysis/mongo_repository.py` `claim_next_run` | `MongoRunStoreLiveTest::test_claim_takes_only_queued_or_lease_expired_requests` |
+| Mongo 재접수 필터의 `$nin` 제거 | 같은 파일 `enqueue_run` | `MongoRunStoreLiveTest::test_an_active_request_absorbs_a_second_enqueue` |
+| 프런트: `queued`를 따라가지 않음 | `AnalysisTrigger.tsx` | follow 셀들 |
+| 프런트: 첫 조회를 간격만큼 미룸 | 같은 파일 `follow` | 4셀 |
+| 프런트: 재방문 이어 기다리기 끔 | 같은 파일 resume effect | 3셀 |
+| 프런트: 최종 저장의 `pending` 분석을 완료로 취급 | `DraftEditor.tsx` finalize 분기 | `분석이 접수만 된 최종 저장: …` |
+| 프런트: 분석 종료 후 알림을 바꾸지 않음 | `DraftEditor.tsx` `onStatusChange` | 같은 셀 |
+
+- 처음 건 변이 둘은 잡히지 않았고 각각 처리했다.
+  - 프런트 "`pending`을 완료로 취급"은 셀이 조회 응답을 곧바로 끝내 중간 상태를 보지 않았다. 조회를 붙잡아 "저장 완료·분석 진행 중" 문장을 먼저 확인하도록 셀을 강화했고, 다시 건 변이가 잡혔다.
+  - 백엔드 "`failed_at=None` 덮어쓰기 제거"는 등가 변이였다. `failed_at`은 `mark_job_failed`만 찍으므로 동작이 같다. 실제로 `failed_at`을 찍는 변이로 다시 걸었고 잡혔다.
+
+### Next steps
+
+- 배포 서버에 반영하려면 오너 push 후 배포가 필요하다. 새 `analysis_run_worker` 서비스가 함께 떠야 분석이 실행된다.
