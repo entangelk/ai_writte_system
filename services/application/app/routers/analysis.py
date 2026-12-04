@@ -1,11 +1,12 @@
-"""분석 도메인 route (``/projects/{project_id}/analysis*`` 23 operation).
+"""분석 도메인 route (``/projects/{project_id}/analysis*`` 26 operation).
 
 ``main.py`` 의 ``create_app()`` 에서 옮겨온 register 함수(R1). handler 본문은
 byte-동일이다.
 
 **유료 3경로** 가 섞여 있다 — ``run`` · ``compare`` · (정체성 그룹 Slice 5)
 ``groups/{group_id}/approve`` 가 ``_REQUIRE_PROJECT_OWNER_BILLABLE`` (소유권 →
-시행 순서) 이고 나머지 20경로는 ``_REQUIRE_PROJECT_OWNER`` 다. 그 순서가 곧 "404·403 은 무과금" 이며
+시행 순서) 이고 나머지 23경로는 ``_REQUIRE_PROJECT_OWNER`` 다. ``run`` 과 ``approve``
+는 2026-12-04 부터 202 로 접수만 하고 차감은 워커가 한다(진행 조회 GET 둘은 무료). 그 순서가 곧 "404·403 은 무과금" 이며
 ``BillableRouteWiringTest`` 가 route 선언에서 직접 잰다(요청 구동 테스트로는
 안 보이는 자리다).
 

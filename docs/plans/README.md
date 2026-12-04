@@ -81,7 +81,7 @@
 | [`pending-candidate-identity-grouping-slice5-approval-orchestration-decisions.md`](pending-candidate-identity-grouping-slice5-approval-orchestration-decisions.md) | Slice 5 착수 브리프 — 그룹 승인 오케스트레이션(요청 면·멤버 상태·그룹 행·실패 격리) | **확정 — D1=A·D2=A·D3=A·D4=A 채택**(2026-09-04) |
 | [`pending-candidate-identity-grouping-slice6-grouped-inbox-ui-decisions.md`](pending-candidate-identity-grouping-slice6-grouped-inbox-ui-decisions.md) | Slice 6 착수 브리프 — grouped Inbox UI 가 읽을 것이 없다(승인 `expected_revision` 조달 · `uncertain` 표시) | **확정 — D1=A·D2=B 채택**(2026-09-06, `group_revision` 추가 · uncertain 표시 유예) |
 | [`identity-group-approval-async-job-decisions.md`](identity-group-approval-async-job-decisions.md) | 그룹 승인을 비동기 잡으로 — 동기 승인이 LLM 지연으로 프록시 100초를 넘겨 524(실행 위치·API·재시도·진행 표시) | **구현 완료 — D1~D4 전부 A**(2026-12-04, SoT v1.9.1) |
-| [`analysis-run-async-job-decisions.md`](analysis-run-async-job-decisions.md) | 분석 실행·최종 저장을 비동기 잡으로 — 분석 1건이 대부분 프록시 100초 초과(범위·잡 상태 위치·중단 잡·API·최종 저장·과금) | **Proposed — D1~D6 추천 전부 A** |
+| [`analysis-run-async-job-decisions.md`](analysis-run-async-job-decisions.md) | 분석 실행·최종 저장을 비동기 잡으로 — 분석 1건이 대부분 프록시 100초 초과(범위·잡 상태 위치·중단 잡·API·최종 저장·과금) | **구현 완료 — D1~D6 전부 A**(2026-12-04, SoT v1.9.2) |
 
 ### Phase 3 — 파생 색인
 

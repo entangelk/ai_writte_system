@@ -1,8 +1,18 @@
 # Decision brief — 분석 실행을 비동기 잡으로
 
-상태: `Proposed — 그룹 승인 비동기 잡(SoT v1.9.1)과 같은 처방 · D1~D6 추천 전부 A`
-정본 연결: [`../system-contract-sot.md`](../system-contract-sot.md) (v1.9.1 — **본 슬라이스가 개정을 요구함**), [`identity-group-approval-async-job-decisions.md`](identity-group-approval-async-job-decisions.md) (직전 선례), [`02-analysis-job-state-decisions.md`](02-analysis-job-state-decisions.md) (분석 잡 상태 기계)
+상태: `구현 완료 — D1~D6 전부 A 채택(2026-12-04 오너), SoT v1.9.2`
+정본 연결: [`../system-contract-sot.md`](../system-contract-sot.md) (v1.9.1 → **v1.9.2 로 개정됨**), [`identity-group-approval-async-job-decisions.md`](identity-group-approval-async-job-decisions.md) (직전 선례), [`02-analysis-job-state-decisions.md`](02-analysis-job-state-decisions.md) (분석 잡 상태 기계)
 작성: 2026-12-04
+
+## Owner decisions — 2026-12-04
+
+- **D1~D6 전부 추천안 A로 진행했다**(오너: "분석 실행 경로도 결정 브리프 작성해줘 수정할거 다 수정해야지" — 추천대로 고칠 것까지 지시). `/run`과 최종 저장 둘 다 옮기고, 실행 요청은 별도 컬렉션, 중단 잡은 `interrupted`로 닫고, `/run` 202 + 실행 조회 API, 최종 저장은 저장만 동기, 과금은 워커가 요청의 의도 그대로 한다.
+- 구현하면서 아래를 이 문서의 서술보다 더 정했다. 결정의 뜻은 그대로다.
+  1. **실행 요청 컬렉션은 분석 저장소가 함께 소유한다.** 그래서 project 파기는 새 인자 없이 `analysis.purge_project` 로 지운다(파기 계약 수 무변).
+  2. **활성 요청 없이 `running` 에 멈춘 옛 잡도 `/run` 접수로 `interrupted` 가 된다.** D3 는 워커 재시작만 말했지만, 동기 시절에 끊겨 `running` 에 남은 잡은 이 길 말고 빠져나갈 방법이 없다.
+  3. **원고 payload 에 `analysis_job_id` 를 더했다.** D5 는 "원고 payload 가 이미 분석 상태를 싣는다"고 봤지만, 이어서 기다리려면 조회할 잡 id 가 필요했다. 편집기는 이 id 를 분석 패널에 넘기고, 분석 패널 한 곳이 버튼 실행·최종 저장·재방문의 폴링을 모두 맡는다.
+  4. **`/run` 의 오류 선언에서 400·409·502 를 뺐다.** 실행 실패는 이제 응답 코드가 아니라 잡의 `failure_reason` 이다. 선언을 남기면 생성된 프런트 타입에 낼 수 없는 상태를 약속하게 된다.
+  5. **재방문 복원은 원고의 분석 상태가 `pending|running` 일 때만 한다.** 판정이 도는 동안(잡은 이미 `succeeded`)에 다시 들어오면 완료로 보인다 — 분석 버튼으로 막 실행한 화면은 판정까지 기다리지만, 재방문은 그 구간을 모른다. 후속 후보로 남긴다.
 
 ## Decision needed
 

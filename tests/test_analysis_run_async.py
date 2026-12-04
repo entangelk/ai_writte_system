@@ -388,6 +388,87 @@ class AnalysisRunWorkerTest(unittest.TestCase):
         self.assertEqual(self._state().status, AnalysisRunStatus.DONE)
 
 
+class AnalysisRunApiStateTest(unittest.TestCase):
+    """D2=A 를 HTTP 표면에서: 판정이 도는 동안 조회는 ``running`` 이다.
+
+    under-strict: 조회가 잡 상태(이미 ``succeeded``)를 우선하면 판정 중에 ``done``
+    과 후보 수를 내보내 사용자가 그룹이 안 묶인 검토함으로 간다(2026-12-04 사례).
+    over-strict: 판정이 끝난 뒤에도 ``running`` 이면 마지막 단정이 문다.
+    """
+
+    def test_the_run_state_stays_running_until_judging_ends(self):
+        from tests.auth_support import AuthenticatedTestClient
+        from services.application.app.core_sot.service import (
+            CoreSotService, InMemoryCoreSotRepository,
+        )
+        from services.application.app.main import create_app
+
+        analysis = AnalysisService(InMemoryAnalysisRepository())
+        seen: list[dict] = []
+        holder: dict = {}
+
+        async def judge():
+            seen.append(holder["client"].get(holder["path"]).json())
+
+        runner = _Runner(analysis, judge=judge)
+        client = AuthenticatedTestClient(create_app(
+            CoreSotService(InMemoryCoreSotRepository()),
+            analysis_service=analysis, analysis_runner=runner))
+        project = client.post("/projects", json={"name": "Novel"}).json()
+        job = analysis.create_job(project_id=project["id"], snapshot_id="s1",
+                                  idempotency_key="k1").job
+        path = f"/projects/{project['id']}/analysis/jobs/{job.id}/run"
+        holder.update(client=client, path=path)
+
+        self.assertEqual(client.post(path).status_code, 202)
+        asyncio.run(client.app.state.analysis_run_worker.run_next())
+
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["job"]["status"], "succeeded")
+        self.assertEqual(seen[0]["status"], "running")
+        self.assertIsNone(seen[0]["candidate_count"])
+        done = client.get(path).json()
+        self.assertEqual(done["status"], "done")
+        self.assertEqual(done["candidate_count"], 1)
+
+
+class AnalysisRunChargerTest(unittest.TestCase):
+    """D6=A: 워커의 차감 다리가 요청의 확인 여부를 원장까지 들고 간다.
+
+    under-strict: ``confirmed`` 를 버리면 확인된 재실행이 같은 키의 기존 행에
+    접혀 +1(G4=A)이 사라진다. over-strict: 확인 없는 재전송까지 새 행이 되면
+    같은 요청이 두 번 과금된다.
+    """
+
+    def test_confirmed_intent_is_a_new_row_and_plain_resend_folds(self):
+        from services.application.app.quota.enforcement import AnalysisRunCharger
+        from tests.auth_support import TEST_USER
+        from tests.test_quota_enforcement_api import _Clock as _QClock
+        from tests.test_quota_enforcement_api import _enforcement, _rows
+
+        enforcement, ledger = _enforcement(clock=_QClock())
+
+        class _Members:
+            def get_by_id(self, user_id):
+                return TEST_USER if user_id == TEST_USER.id else None
+
+        charger = AnalysisRunCharger(enforcement=enforcement, users=_Members())
+
+        def run(confirmed):
+            return AnalysisRunRequest(
+                job_id="j1", project_id="p1", status=AnalysisRunStatus.DONE,
+                queued_at=datetime(2026, 12, 4, tzinfo=UTC),
+                charge=AnalysisRunCharge(
+                    user_id=TEST_USER.id, action="analysis_extract",
+                    dedupe_key="j1", confirmed=confirmed))
+
+        charger.charge(run(False))
+        charger.charge(run(False))
+        self.assertEqual(len(_rows(ledger)), 1)
+        charger.charge(run(True))
+        self.assertEqual(len(_rows(ledger)), 2)
+
+
 class AnalysisRunWorkerScriptTest(unittest.TestCase):
     def test_one_shot_prints_the_pass_result(self):
         from scripts.analysis_run_worker import main

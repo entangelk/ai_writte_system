@@ -125,4 +125,38 @@
 
 ### Next steps
 
-- 분석 실행(`…/jobs/{id}/run`)의 동기 경로는 별도 브리프 대상이다(HANDOFF).
+- 분석 실행(`…/jobs/{id}/run`)의 동기 경로는 별도 브리프 대상이다(HANDOFF). → 아래 절에서 브리프·구현했다.
+
+## 분석 실행 비동기 잡 — 결정 브리프와 구현 (SoT v1.9.2)
+
+### Goals
+
+- 분석 실행 경로도 그룹 승인처럼 프록시 100초 상한에서 벗어나게 한다. 오너 지시: "분석 실행 경로도 결정 브리프 작성해줘 수정할거 다 수정해야지".
+
+### Issues found
+
+- 배포 감사에 남은 분석 8건 중 7건이 LLM 시간(추출+정체성 판정)만으로 100초를 넘었다(월 평균 140·223·609·391초, 최대 682초). 오늘 05:11 분석은 nginx 499로 끊겼지만 서버는 05:21까지 추출 221초와 판정 4회를 끝냈다.
+- 같은 날 05:18 그룹 승인이 위 분석의 판정이 끝나기 전에 시작됐다. 동기 경로에서도 "끝났다"는 신호가 사용자에게 닿지 못했기 때문이다.
+- 화면이 실제로 부르는 동기 LLM 경로는 둘이다: 분석 버튼(`/run`)과 최종 저장(`/finalize`). 최종 저장은 저장이 끝났는데도 524를 그냥 오류로 보였다 — 이번 슬라이스에서 가장 해로운 증상이다.
+
+### Decisions
+
+- **오너 결정**: 브리프 `docs/plans/analysis-run-async-job-decisions.md` D1~D6 전부 추천안 A다(지시 "수정할거 다 수정해야지" — 추천대로 실행, 메모리 규칙 "브리프가 이미 답한 것을 되묻지 않는다"). D1 `/run`+최종 저장, D2 별도 실행 요청 컬렉션(`done`은 판정 뒤), D3 중단 잡은 `interrupted`로 닫고 사람이 재시도(쿨다운 없음, lease 1800초), D4 `/run` 202 + `GET …/jobs/{job_id}/run`, D5 저장은 동기·분석은 접수만, D6 워커가 요청의 리터럴·키·확인 여부 그대로 과금.
+- 구현하며 브리프보다 더 정한 다섯 가지(브리프 "Owner decisions"에 기록): 실행 요청을 분석 저장소가 소유(파기 계약 무변), 활성 요청 없이 `running`에 멈춘 옛 잡도 `/run` 접수로 `interrupted`, 원고 payload에 `analysis_job_id` 추가(재방문 이어 기다리기의 열쇠), `/run` 선언에서 400·409·502 제거, 재방문 복원은 원고 분석 상태 `pending|running`일 때만.
+- 이력 프로브 `docs/verifications/2026-09-01/repro_final_save_flow.py`는 동기 분석 계약을 잠근 그때의 기록이라 고치지 않았다. 같은 S1~S13을 새 계약으로 `tests/test_final_save_analysis.py`에 옮겼다.
+- 폴링은 분석 패널(`AnalysisTrigger`) 한 곳이 맡는다. 편집기에 늘 마운트돼 있어서 분석 버튼·최종 저장·재방문을 한 경로로 덮는다. 524 특례(`AnalysisRunResponseDelayed`)는 지웠다 — `/run`이 즉시 답하므로 그 상태가 더는 없다.
+
+### Completed work
+
+- 백엔드
+  - `analysis/models.py`: 실패 사유 `interrupted`, `AnalysisRunStatus`·`AnalysisRunCharge`·`AnalysisRunRequest`.
+  - `analysis/repository.py`·`service.py`·`mongo_repository.py`: 실행 요청 저장 계약(`enqueue_run`·`get_run`·`claim_next_run`·`finish_run`)과 인메모리·Mongo 구현(컬렉션 `analysis_run_requests`, 인덱스 2개, 원자적 claim, claimed_at fencing, 파기). 서비스에 `request_run`·`get_run`·`claim_next_run`·`finish_run`·`mark_job_interrupted`(쿨다운 없음).
+  - `analysis/run_worker.py`(신규): 요청을 claim해 `runner.run_job`을 감사 scope 안에서 돈다. `running` 잡은 `interrupted`로 닫고, runner가 잡에 남긴 실패는 삼키며, 잡을 닫지 못한 예외만 요청 `error`가 된다. 이번 실행이 잡을 성공시키고 provider를 불렀을 때만 과금한다.
+  - `routers/analysis.py`: `/run` 202 접수, 새 `GET …/run`. operation 113→114. `routers/drafts.py`: 최종 저장은 저장 후 분석을 접수만 한다(쓰지 않게 된 `llm_call_audit` 인자 제거). 원고 payload `analysis_job_id`.
+  - `quota/enforcement.py`: `charge_completed_analysis`·`AnalysisRunCharger`. `api/dependencies.py`: 입장 영수증을 차감 의도로 옮기는 `analysis_run_charge`.
+  - `scripts/analysis_run_worker.py`(신규), compose `analysis_run_worker`(검색 백엔드 env, external·external-embedding override 항목 포함). Phase 2A 스모크 두 스크립트는 실행 완료를 기다리게 고쳤다.
+- 프런트
+  - `api/client.ts`: `AnalysisRunState`·`getAnalysisRun`, `analyzeVersion`은 접수 상태를 돌려준다. `AnalysisRunResponseDelayed` 제거.
+  - `review/AnalysisTrigger.tsx`: 접수 뒤 첫 조회는 곧바로, 이후 3초 간격. `resumeJobId`로 진행 중인 분석을 이어서 기다린다. 중단·실행 실패 사유별 문장.
+  - `drafts/DraftEditor.tsx`: 최종 저장은 저장 완료를 먼저 알리고("분석은 서버에서 진행 중"), 분석이 끝나면 완료·수동 필요 문장으로 바꾼다. OpenAPI 타입 재생성.
+- 문서: SoT v1.9.2(변경 이력 행 + 분석 실행·실패 사유 계약 문단 보강), 브리프 상태·결정 기록, plans 색인, README 계약 버전, CHANGELOG, HANDOFF.
