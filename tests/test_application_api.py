@@ -2648,8 +2648,13 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
         # 정체성 그룹 Slice 5(2026-09-04): 그룹 승인 오케스트레이션. 409는
         # revision mismatch(D1=A), 503은 스토리지+judge 미구성 fail-fast.
         # 402/429: 유료(8.0 B4 — 판정 fan-out이 llm_call_scope를 연다).
+        # 2026-12-04 비동기 잡(D2=A): 성공은 202 접수다(아래 _declared 가 성공
+        # 코드로 뺀다). 거부 얼굴은 그대로 — 접수 전에 판정된다.
         ("/projects/{project_id}/analysis/review-inbox/groups/{group_id}/approve",
          "post"): {"401", "402", "403", "429", "404", "409", "503"},
+        # 같은 날 조회면 — 잡이 없는 그룹은 404 가 아니라 status null 이다.
+        ("/projects/{project_id}/analysis/review-inbox/groups/{group_id}/approval",
+         "get"): {"401", "403", "404", "503"},
         ("/projects/{project_id}/analysis/gate-findings", "get"): {"401", "403", "404", "503"},
         ("/projects/{project_id}/analysis/gate-findings/{finding_id}", "get"):
             {"401", "403", "404", "503"},
@@ -2670,10 +2675,11 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
 
     def _declared(self, path: str, method: str) -> set[str]:
         responses = self.spec["paths"][path][method]["responses"]
-        return {code for code in responses if code not in ("200", "204", "422")}
+        return {code for code in responses
+                if code not in ("200", "202", "204", "422")}
 
     def test_declared_error_statuses_match_the_lock_list(self):
-        self.assertEqual(len(self.EXPECTED), 24)
+        self.assertEqual(len(self.EXPECTED), 25)
         for (path, method), expected in self.EXPECTED.items():
             with self.subTest(path=path, method=method):
                 self.assertEqual(self._declared(path, method), expected)

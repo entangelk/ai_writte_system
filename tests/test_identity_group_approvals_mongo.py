@@ -30,6 +30,8 @@ except ImportError:  # pragma: no cover - test shell without pymongo
 from services.application.app.analysis.identity_group_approvals import (
     CandidateIdentityGroupApproval,
     CandidateIdentityGroupApprovalService,
+    GroupApprovalJobResult,
+    GroupApprovalJobStatus,
     GroupApprovalStep,
     GroupApprovalStepStatus,
 )
@@ -114,8 +116,12 @@ def _approval(group_id="cig:a", project="p1"):
 class MongoCandidateIdentityGroupApprovalRepositoryTest(unittest.TestCase):
     def setUp(self):
         self.approvals = _Collection()
+        # 비동기 잡(2026-12-04)의 컬렉션 — 잡 연산은 아래 실 Mongo 셀이 잰다
+        # (fake 는 $nin·find_one_and_update 를 흉내 내지 않는다).
+        self.jobs = _Collection()
         self.repo = MongoCandidateIdentityGroupApprovalRepository(
-            _Client({"candidate_identity_group_approvals": self.approvals}),
+            _Client({"candidate_identity_group_approvals": self.approvals,
+                     "candidate_identity_group_approval_jobs": self.jobs}),
             db_name="test",
         )
 
@@ -151,6 +157,13 @@ class MongoCandidateIdentityGroupApprovalRepositoryTest(unittest.TestCase):
         self.assertEqual(len(self.approvals.docs), 1)
         self.assertIsNone(self.repo.get("p1", "cig:a"))
         self.assertIsNotNone(self.repo.get("p2", "cig:b"))
+
+    def test_installs_job_indexes_for_purge_and_claim(self):
+        self.assertEqual(
+            [kwargs["name"] for _keys, kwargs in self.jobs.indexes],
+            ["candidate_identity_group_approval_jobs_by_project",
+             "candidate_identity_group_approval_jobs_claim"],
+        )
 
 
 # --- 실 Mongo round-trip (test-mongo 있을 때만) ------------------------------
@@ -193,6 +206,77 @@ class MongoCandidateIdentityGroupApprovalLiveRoundTripTest(unittest.TestCase):
 
         self.assertIsNone(self.service.get("p1", "cig:a"))
         self.assertIsNotNone(self.service.get("p2", "cig:b"))
+
+    def _enqueue(self, group_id="cig:a", project="p1", revision=2):
+        return self.service.enqueue_job(
+            project_id=project, group_id=group_id,
+            expected_revision=revision, requested_by="user-1",
+        )
+
+    def test_job_round_trip_field_for_field(self):
+        queued = self._enqueue()
+        self.assertEqual(self.service.get_job("p1", "cig:a"), queued)
+        self.assertIsNone(self.service.get_job("p2", "cig:a"))
+
+        claimed = self.service.claim_next_job(claim_timeout_seconds=900)
+        self.assertEqual(claimed.status, GroupApprovalJobStatus.RUNNING)
+        result = GroupApprovalJobResult(
+            expected_revision=2, canonical_memory_id="mem:1",
+            steps=_approval().steps, changed=1,
+        )
+        done = self.service.finish_job(claimed, result=result)
+
+        self.assertEqual(self.service.get_job("p1", "cig:a"), done)
+        self.assertEqual(done.result, result)
+
+    def test_an_active_job_absorbs_a_second_enqueue(self):
+        # under-strict: 활성 잡을 덮으면 같은 그룹이 두 번 판정된다.
+        first = self._enqueue()
+        second = self._enqueue()
+        self.assertEqual(second.request_id, first.request_id)
+
+        self.service.claim_next_job(claim_timeout_seconds=900)
+        self.assertEqual(self._enqueue().request_id, first.request_id)
+
+    def test_a_finished_job_is_replaced_by_a_new_enqueue(self):
+        # over-strict: 끝난 잡까지 막으면 실패 멤버를 다시 누를 수 없다.
+        first = self._enqueue()
+        claimed = self.service.claim_next_job(claim_timeout_seconds=900)
+        self.service.finish_job(claimed, result=None, error="not_found")
+
+        second = self._enqueue()
+        self.assertNotEqual(second.request_id, first.request_id)
+        self.assertEqual(second.status, GroupApprovalJobStatus.QUEUED)
+
+    def test_claim_takes_only_queued_or_lease_expired_jobs(self):
+        self._enqueue()
+        self.assertIsNotNone(self.service.claim_next_job(claim_timeout_seconds=900))
+        # lease 안의 running 은 다시 집히지 않는다.
+        self.assertIsNone(self.service.claim_next_job(claim_timeout_seconds=900))
+        # lease 0 이면 만료다 — 죽은 워커의 잡을 다시 집는다.
+        self.assertIsNotNone(self.service.claim_next_job(claim_timeout_seconds=0))
+
+    def test_a_stolen_lease_cannot_overwrite_the_new_owner(self):
+        self._enqueue()
+        old_owner = self.service.claim_next_job(claim_timeout_seconds=900)
+        new_owner = self.service.claim_next_job(claim_timeout_seconds=-1)
+        self.assertNotEqual(old_owner.claimed_at, new_owner.claimed_at)
+
+        self.service.finish_job(old_owner, result=None, error="internal_error")
+
+        self.assertEqual(
+            self.service.get_job("p1", "cig:a").status,
+            GroupApprovalJobStatus.RUNNING,
+        )
+
+    def test_purge_removes_jobs_of_only_that_project(self):
+        self._enqueue()
+        self._enqueue("cig:b", project="p2")
+
+        self.service.purge_project("p1")
+
+        self.assertIsNone(self.service.get_job("p1", "cig:a"))
+        self.assertIsNotNone(self.service.get_job("p2", "cig:b"))
 
 
 if __name__ == "__main__":  # pragma: no cover

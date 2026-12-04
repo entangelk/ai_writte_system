@@ -176,6 +176,10 @@ class _FlakyApprovalRepository:
     def get(self, project_id, group_id):
         return self._inner.get(project_id, group_id)
 
+    def __getattr__(self, name):
+        # 잡 메서드(enqueue_job·claim_next_job·finish_job·get_job)는 그대로 통과.
+        return getattr(self._inner, name)
+
     def purge_project(self, project_id):
         self._inner.purge_project(project_id)
 
@@ -262,11 +266,56 @@ def _open_group(groups, project_id, *candidates):
     return group
 
 
+#: 워커 쪽에서만 드러나는 실패 사유 → 동기 시절의 응답 코드. 도메인 셀들은
+#: "패스가 어떻게 끝났는가"를 보고, 그것이 요청 안에서 났는지 워커에서 났는지는
+#: 비동기 잡 셀(GroupApproveAsyncJobTest)이 따로 잠근다.
+_JOB_ERROR_STATUS = {
+    "revision_mismatch": 409,
+    "not_found": 404,
+    "judge_not_configured": 503,
+    "storage_unavailable": 503,
+    "internal_error": 500,
+}
+
+
+class _PassResponse:
+    """접수(202) → 워커 1패스 → 조회를 동기 시절 응답 모양으로 접는다."""
+
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = json.dumps(payload, ensure_ascii=False)
+
+    def json(self):
+        return self._payload
+
+
+def _approval_path(project_id, group_id):
+    return f"/projects/{project_id}/analysis/review-inbox/groups/{group_id}/approval"
+
+
+def _run_worker(client):
+    return asyncio.run(client._app.state.group_approval_runner.run_next())
+
+
 def _approve(client, project_id, group_id, revision=0):
-    return client.post(
+    response = client.post(
         f"/projects/{project_id}/analysis/review-inbox/groups/{group_id}/approve",
         json={"expected_revision": revision},
     )
+    if response.status_code != 202:
+        return response
+    _run_worker(client)
+    state = client.get(_approval_path(project_id, group_id))
+    assert state.status_code == 200, state.text
+    payload = state.json()
+    assert payload["status"] == "done", payload
+    if payload["error"] is not None:
+        return _PassResponse(
+            _JOB_ERROR_STATUS[payload["error"]],
+            {"detail": payload["error_detail"]},
+        )
+    return _PassResponse(200, payload)
 
 
 def _step_by(payload, candidate_id):
@@ -1164,6 +1213,140 @@ class GroupApproveAuditRowsTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)  # 시도 + repair
         # list_calls 는 최신 우선 — 재분류된 행은 맨 앞이다.
         self.assertEqual(calls[0].outcome, "parse_error")
+
+
+class GroupApproveAsyncJobTest(unittest.TestCase):
+    """그룹 승인 비동기 잡(2026-12-04 브리프 D1~D4=A).
+
+    동기 패스가 LLM 지연으로 프록시 100초 상한을 넘겨 524 를 냈다. 요청은 202
+    접수만 하고 패스는 워커가 돈다.
+
+    양방향 회귀:
+    - under-strict: POST 가 패스를 요청 안에서 돌리거나(판정·정본 쓰기가 접수
+      응답 전에 일어남), 활성 잡을 두 번 접수하거나, 워커가 낡은 revision 으로
+      패스를 돌리면 재실패.
+    - over-strict: 접수 전 거부(409)를 잡으로 미루거나, 끝난 잡의 재접수를 막거나,
+      provider 를 안 부른 패스까지 과금하면 재실패.
+    """
+
+    def _two_member_group(self, judge):
+        w = _build(judge)
+        a = _seed_candidate(w["analysis"], project_id=w["project_id"], logical_key="a")
+        b = _seed_candidate(w["analysis"], project_id=w["project_id"], logical_key="b")
+        group = _open_group(w["groups"], w["project_id"], a, b)
+        return w, group
+
+    def _post(self, w, group, revision=0):
+        return w["client"].post(
+            f"/projects/{w['project_id']}/analysis/review-inbox/groups/"
+            f"{group.group_id}/approve",
+            json={"expected_revision": revision},
+        )
+
+    def _state(self, w, group):
+        response = w["client"].get(_approval_path(w["project_id"], group.group_id))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_post_only_enqueues_and_the_worker_runs_the_pass(self):
+        judge = _ScriptedJudge(_no_change())
+        w, group = self._two_member_group(judge)
+
+        response = self._post(w, group)
+
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json()["status"], "queued")
+        # 접수만 했다 — 판정도 정본 쓰기도 아직 없다.
+        self.assertEqual(judge.calls, [])
+        self.assertEqual(list(_memories(w)), [])
+        self.assertEqual(self._state(w, group)["status"], "queued")
+
+        _run_worker(w["client"])
+
+        state = self._state(w, group)
+        self.assertEqual(state["status"], "done")
+        self.assertIsNone(state["error"])
+        self.assertEqual(
+            {step["status"] for step in state["steps"]}, {"applied"}
+        )
+        self.assertFalse(state["idempotent_replay"])
+        self.assertEqual(len(judge.calls), 1)
+
+    def test_a_group_never_approved_reads_as_status_null(self):
+        w, group = self._two_member_group(_ScriptedJudge())
+        state = self._state(w, group)
+        self.assertIsNone(state["status"])
+        self.assertEqual(state["steps"], [])
+
+    def test_a_running_job_is_visible_to_the_poll(self):
+        w, group = self._two_member_group(_ScriptedJudge())
+        self._post(w, group)
+        w["approvals"].claim_next_job(claim_timeout_seconds=900)
+        self.assertEqual(self._state(w, group)["status"], "running")
+
+    def test_resubmitting_an_active_job_does_not_queue_a_second_pass(self):
+        judge = _ScriptedJudge(_no_change())
+        w, group = self._two_member_group(judge)
+        first = self._post(w, group).json()
+        second = self._post(w, group)
+
+        self.assertEqual(second.status_code, 202, second.text)
+        self.assertEqual(second.json()["queued_at"], first["queued_at"])
+        self.assertIsNotNone(_run_worker(w["client"]))
+        self.assertIsNone(_run_worker(w["client"]))
+        self.assertEqual(len(judge.calls), 1)
+
+    def test_a_finished_job_can_be_resubmitted_to_resume_a_failed_member(self):
+        judge = _ScriptedJudge(_gateway_down(), _no_change())
+        w, group = self._two_member_group(judge)
+
+        failed = _approve(w["client"], w["project_id"], group.group_id)
+        self.assertIn("failed", {s["status"] for s in failed.json()["steps"]})
+        resumed = _approve(w["client"], w["project_id"], group.group_id)
+
+        self.assertEqual({s["status"] for s in resumed.json()["steps"]}, {"applied"})
+        self.assertEqual(len(judge.calls), 2)
+
+    def test_a_revision_mismatch_is_still_refused_before_enqueue(self):
+        w, group = self._two_member_group(_ScriptedJudge())
+        response = self._post(w, group, revision=7)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIsNone(self._state(w, group)["status"])
+
+    def test_a_revision_bump_while_queued_ends_the_job_without_a_pass(self):
+        judge = _ScriptedJudge(_no_change())
+        w, group = self._two_member_group(judge)
+        self._post(w, group)
+        w["groups"].bump_revision(w["project_id"], group.group_id)
+
+        _run_worker(w["client"])
+
+        state = self._state(w, group)
+        self.assertEqual(state["status"], "done")
+        self.assertEqual(state["error"], "revision_mismatch")
+        self.assertEqual(judge.calls, [])
+        self.assertEqual(list(_memories(w)), [])
+
+    def test_the_worker_charges_once_only_when_it_called_the_provider(self):
+        audit = LlmCallAuditService(InMemoryLlmCallAuditRepository())
+        judge = GroupApproveAuditRowsTest()._compare_judge(
+            GroupApproveAuditRowsTest._content("no_change")
+        )
+        w = _build(judge, audit=audit)
+        charged = []
+        runner = w["client"]._app.state.group_approval_runner
+        runner._charge = charged.append
+        a = _seed_candidate(w["analysis"], project_id=w["project_id"], logical_key="a")
+        b = _seed_candidate(w["analysis"], project_id=w["project_id"], logical_key="b")
+        solo = _seed_candidate(w["analysis"], project_id=w["project_id"], logical_key="c")
+        judged_group = _open_group(w["groups"], w["project_id"], a, b)
+        seed_only_group = _open_group(w["groups"], w["project_id"], solo)
+
+        _approve(w["client"], w["project_id"], judged_group.group_id)
+        _approve(w["client"], w["project_id"], seed_only_group.group_id)
+
+        # 판정을 부른 패스만 1회 — seed 승격뿐인 패스는 provider 를 안 불렀다.
+        self.assertEqual([job.group_id for job in charged], [judged_group.group_id])
 
 
 class CandidateIdentityGroupApprovalStoreTest(unittest.TestCase):

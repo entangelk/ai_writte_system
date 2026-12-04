@@ -36,6 +36,7 @@ from services.application.app.quota.billable_actions import (
 
 _APP_ROOT = Path(__file__).resolve().parents[1] / "services" / "application" / "app"
 _GENERATION_WORKER = _APP_ROOT / "writing" / "generation_worker.py"
+_GROUP_APPROVAL_RUNNER = _APP_ROOT / "analysis" / "identity_group_approval_runner.py"
 
 
 def _route_bodies(app) -> dict[tuple[str, str], str]:
@@ -103,11 +104,23 @@ class BillableActionInventoryTest(unittest.TestCase):
             for operation, body in self.bodies.items()
             if "writing_generation_jobs.enqueue(" in body
         }
+        # 그룹 승인(2026-12-04 비동기 잡 D1=A)도 요청 경로는 접수만 하고 판정은
+        # 워커가 한다 — 생성과 같은 "접수하는 유료 경로" 축이다.
+        enqueues_group_approval = {
+            operation
+            for operation, body in self.bodies.items()
+            if "identity_group_review.request_approval(" in body
+        }
         self.assertEqual(enqueues_generation, {
             ("/projects/{project_id}/writing/generate", "post"),
         })
-        self.assertTrue(opens_scope.isdisjoint(enqueues_generation))
-        self.assertEqual(opens_scope | enqueues_generation, set(BILLABLE_OPERATIONS))
+        self.assertEqual(enqueues_group_approval, {
+            ("/projects/{project_id}/analysis/review-inbox/groups/{group_id}"
+             "/approve", "post"),
+        })
+        enqueues = enqueues_generation | enqueues_group_approval
+        self.assertTrue(opens_scope.isdisjoint(enqueues))
+        self.assertEqual(opens_scope | enqueues, set(BILLABLE_OPERATIONS))
 
     def test_every_classified_action_is_a_live_operation(self) -> None:
         # 경로 오타와 삭제된 endpoint 를 잡는다. 위 셀은 파싱 결과끼리 비교하므로
@@ -172,6 +185,14 @@ class SameLogicalRequestTest(unittest.TestCase):
         # job.id) 관측은 되지만 귀속이 갈라져 "같은 한 번"이 깨진다.
         self.assertIn("project_id=job.project_id", source)
         self.assertIn("correlation_id=job.request_id", source)
+
+    def test_the_group_approval_worker_is_observed_under_the_group(self) -> None:
+        # 2026-12-04 비동기 잡: 승인 판정도 route 밖(워커)으로 갔다. 생성 워커 셀과
+        # 같은 두 단정 — 관측 scope 를 열고, 상관키는 종전 route 와 같은 group_id 다.
+        source = _GROUP_APPROVAL_RUNNER.read_text(encoding="utf-8")
+        self.assertIn("llm_call_scope(", source)
+        self.assertIn("project_id=job.project_id", source)
+        self.assertIn("correlation_id=job.group_id", source)
 
     def test_retrying_a_failed_generation_is_not_a_new_billable_request(self) -> None:
         # 실패한 job 재시도는 회원이 결과를 아직 못 받은 같은 요청의 재실행이다.
