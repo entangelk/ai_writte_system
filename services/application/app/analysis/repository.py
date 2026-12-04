@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Protocol
 
 from services.application.app.analysis.models import (
     AnalysisCandidate,
     AnalysisCandidateType,
     AnalysisJob,
+    AnalysisRunRequest,
     AnalysisTask,
 )
 
@@ -69,5 +71,23 @@ class AnalysisRepository(Protocol):
     def list_needs_review_candidates(
         self, project_id: str
     ) -> tuple[AnalysisCandidate, ...]: ...
+
+    # 분석 실행 요청(2026-12-04 브리프 D2=A) — 분석 그래프의 일부라 같은
+    # 저장소가 갖고 ``purge_project`` 가 함께 지운다.
+    def enqueue_run(self, request: AnalysisRunRequest) -> AnalysisRunRequest:
+        """활성(queued·running) 요청이 없을 때만 새로 넣는다. 있으면 그것을 돌려준다."""
+        ...
+
+    def get_run(self, job_id: str) -> AnalysisRunRequest | None: ...
+
+    def claim_next_run(
+        self, *, now: datetime, stale_before: datetime
+    ) -> AnalysisRunRequest | None:
+        """queued 이거나 lease 가 만료된 running 하나를 원자적으로 running 으로 집는다."""
+        ...
+
+    def finish_run(self, request: AnalysisRunRequest) -> bool:
+        """집은 ``claimed_at`` 이 그대로일 때만 쓴다(가로채인 실행의 늦은 완료는 버린다)."""
+        ...
 
     def purge_project(self, project_id: str) -> None: ...

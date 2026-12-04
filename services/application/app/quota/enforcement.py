@@ -571,6 +571,28 @@ class QuotaEnforcementService:
             dedupe_key=request_id,
         )
 
+    def charge_completed_analysis(
+        self, *, user_id: str, member_created_at: datetime,
+        target_project_id: str, action: str, dedupe_key: str,
+        confirmed: bool,
+    ) -> None:
+        """비동기 분석 실행이 잡을 성공시켰다(2026-12-04 브리프 D6=A). 주체는 워커다.
+
+        리터럴·키·확인 여부는 **요청 경로가 입장에서 받은 그대로**다 — 분석 버튼은
+        ``analysis_extract``(키 job_id), 최종 저장은 ``draft_finalize``(키
+        idempotency_key). 그래서 과금 결과가 동기 시절과 같다: 성공한 분석만 1회,
+        확인된 재실행은 새 행(+1, G4=A).
+        """
+
+        self._record(
+            user_id=user_id,
+            member_created_at=member_created_at,
+            target_project_id=target_project_id,
+            action=action,
+            dedupe_key=dedupe_key,
+            force_new=confirmed,
+        )
+
     # ------------------------------------------------------------ 재생 (S-1 국소 C)
 
     def store_replay_response(self, charge: QuotaCharge, body: bytes) -> None:
@@ -712,4 +734,43 @@ class GroupApprovalJobCharger:
         except Exception:  # noqa: BLE001 — 차감은 승인을 실패시키지 않는다
             logger.exception(
                 "charging the finished group approval %s failed", job.group_id
+            )
+
+
+class AnalysisRunCharger:
+    """분석 실행 워커가 원장에 쓰는 다리 — ``GenerationJobCharger`` 와 같은 규칙.
+
+    **절대 올리지 않는다**: 차감 실패가 이미 끝난 분석을 실패로 보이게 하면 안 된다.
+    요청이 차감 의도를 싣지 않았으면(입장을 거치지 않은 접수) 세지 않는다.
+    """
+
+    def __init__(
+        self, *, enforcement: QuotaEnforcementService, users: MemberLookup
+    ) -> None:
+        self._enforcement = enforcement
+        self._users = users
+
+    def charge(self, run) -> None:
+        try:
+            intent = run.charge
+            if intent is None:
+                return
+            member = self._users.get_by_id(intent.user_id)
+            if member is None:
+                logger.warning(
+                    "analysis run %s finished for an unknown user %s; "
+                    "not charged", run.job_id, intent.user_id,
+                )
+                return
+            self._enforcement.charge_completed_analysis(
+                user_id=intent.user_id,
+                member_created_at=member.created_at,
+                target_project_id=run.project_id,
+                action=intent.action,
+                dedupe_key=intent.dedupe_key,
+                confirmed=intent.confirmed,
+            )
+        except Exception:  # noqa: BLE001 — 차감은 분석을 실패시키지 않는다
+            logger.exception(
+                "charging the finished analysis run %s failed", run.job_id
             )

@@ -18,6 +18,7 @@ from fastapi import (
     Header,
     Request,
 )
+from services.application.app.analysis.models import AnalysisRunCharge
 from services.application.app.auth.cookies import SESSION_COOKIE_NAME
 from services.application.app.core_sot.service import NotFound
 from services.application.app.quota.billable_actions import BILLABLE_ACTION_BY_OPERATION
@@ -297,6 +298,22 @@ async def enforce_quota(
 def quota_confirmed(request: Request) -> bool:
     """이 요청이 확인 헤더를 달고 왔는가(무료 경로에서는 항상 ``False``)."""
     return bool(getattr(request.state, "quota_confirmed", False))
+
+
+def analysis_run_charge(request: Request) -> AnalysisRunCharge | None:
+    """입장 영수증을 비동기 분석 실행이 들고 갈 차감 의도로 옮긴다(2026-12-04 D6=A).
+
+    202·접수만 하는 200 은 요청 경로에서 과금되지 않으므로(``_is_charged``), 워커가
+    같은 리터럴·키·확인 여부로 나중에 정산한다. 재생 영수증은 이미 세린 요청이라
+    의도를 싣지 않는다.
+    """
+    charge: QuotaCharge | None = getattr(request.state, _QUOTA_STATE, None)
+    if charge is None or charge.replay:
+        return None
+    return AnalysisRunCharge(
+        user_id=charge.user_id, action=charge.action,
+        dedupe_key=charge.dedupe_key, confirmed=charge.confirmed,
+    )
 
 
 async def require_quota_standing(

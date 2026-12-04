@@ -397,8 +397,11 @@ _BILLABLE_400_404_409: dict[int | str, dict] = _billable(
     _ERRORS_400_404_409)
 
 
-_BILLABLE_400_404_409_502_CONFIG: dict[int | str, dict] = _billable(
-    _ERRORS_400_404_409_502_CONFIG)
+# 분석 실행(2026-12-04 브리프 D4=A): 202 로 접수만 하므로 실행 실패의 얼굴
+# (400·409·502)은 응답이 아니라 분석 잡의 ``failure_reason`` 으로 옮겨 갔다. 남는
+# 것은 접수 전 판정(404·runner 미구성 503)과 과금 얼굴이다.
+_BILLABLE_404_CONFIG: dict[int | str, dict] = _billable(
+    _protected({404: _ERROR, 503: _CONFIG_503}))
 
 
 # 정체성 그룹 승인(Slice 5, 2026-09-04) — 유료(판정 fan-out)에 404/409와

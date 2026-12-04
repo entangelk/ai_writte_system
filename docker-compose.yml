@@ -552,6 +552,56 @@ services:
     # step 마다 진행이 저장되므로 applied 멤버는 다시 돌지 않는다.
     stop_grace_period: 180s
 
+  analysis_run_worker:
+    # 분석 실행 비동기 잡(2026-12-04 브리프 D1~D6=A). 분석 버튼(`/run`)과 최종 저장은
+    # 접수만 하고 이 워커가 추출 LLM + 정체성 판정을 돈다 — 분석 1건이 대부분 프록시
+    # 100초 상한을 넘겼다(배포 감사 8건 중 7건, 최대 682초). 판정의 후보 shortlist 가
+    # 임베딩·벡터·어휘 색인을 쓰므로 application 과 같은 백엔드 env 를 받는다(그래서
+    # external-embedding override 에도 항목이 있다).
+    image: ai_writte_system-app  # application 과 공유(사유는 application 참조)
+    build:
+      context: .
+      dockerfile: services/application/Dockerfile
+    command: ["python", "scripts/analysis_run_worker.py", "--loop"]
+    environment:
+      CORE_SOT_MONGO_URI: "mongodb://mongo:27017/?replicaSet=rs0"
+      CORE_SOT_MONGO_DB: "ai_writing_system"
+      CORE_SOT_MONGO_TRANSACTIONS: "true"
+      LLM_GATEWAY_BASE_URL: "http://gateway:8001"
+      LLM_GATEWAY_MODEL: "${LLAMA_DEFAULT_MODEL:-gemma-local}"
+      LLM_GATEWAY_TIMEOUT_SECONDS: "${LLAMA_TIMEOUT_SECONDS:-120}"
+      # Claim lease: 실행 전체(추출+판정)를 덮어야 한다. 관측 최대 682초의 2.5배.
+      # 만료된 요청을 다시 집으면 분석 잡은 재실행이 아니라 `interrupted` 로 닫힌다.
+      ANALYSIS_RUN_CLAIM_TIMEOUT_SECONDS: "${ANALYSIS_RUN_CLAIM_TIMEOUT_SECONDS:-1800}"
+      ANALYSIS_RUN_WORKER_INTERVAL: "${ANALYSIS_RUN_WORKER_INTERVAL:-3}"
+      # application 과 같은 검색 백엔드(같은 dash 관례 — 빈 값은 빈 채로 둔다).
+      EMBEDDING_SERVICE_URL: "${EMBEDDING_SERVICE_URL-http://embedding:8002}"
+      EMBEDDING_DIMENSIONS: "${EMBEDDING_DIMENSIONS:-1024}"
+      EMBEDDING_API_FORMAT: "${EMBEDDING_API_FORMAT:-native}"
+      EMBEDDING_API_MODEL: "${EMBEDDING_API_MODEL-}"
+      EMBEDDING_API_KEY: "${EMBEDDING_API_KEY-}"
+      EMBEDDING_API_KEYS: "${EMBEDDING_API_KEYS-}"
+      EMBEDDING_KEY_RPM: "${EMBEDDING_KEY_RPM:-30}"
+      CHROMA_HOST: "${CHROMA_HOST-chroma}"
+      CHROMA_PORT: "8000"
+      ELASTICSEARCH_URL: "${ELASTICSEARCH_URL-http://elasticsearch:9200}"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      embedding:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+    # SIGTERM 은 다음 요청 경계에서 멈추지만 분석 1건은 수 분이다 — 유예 안에 못
+    # 끝나면 SIGKILL 되고, 그 요청은 lease 만료 뒤 `interrupted` 로 닫혀 사람이
+    # "다시 분석"으로 재시도한다(D3=A). 유예는 생성 워커와 같은 값을 둔다.
+    stop_grace_period: 180s
+
   frontend:
     # Product shell SPA (decisions D1=A React+TS+Vite / D2=B separate service
     # locked in SoT v1.6.93; implemented as this service in v1.6.94).

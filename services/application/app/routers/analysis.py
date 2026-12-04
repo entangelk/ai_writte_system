@@ -16,7 +16,7 @@ byte-동일이다.
 
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from services.application.app.analysis.apply import MemoryApplyError, MissingMatchedMemory
@@ -29,7 +29,6 @@ from services.application.app.analysis.compare import (
     CompareJudgeNotConfigured,
     InvalidJudgeResult,
 )
-from services.application.app.analysis.extractor import AnalysisExtractionError
 from services.application.app.analysis.identity_group_review import (
     GroupNameCorrectionConflict, GroupNameCorrectionInvalid,
 )
@@ -40,20 +39,18 @@ from services.application.app.analysis.identity_groups import (
 from services.application.app.analysis.models import (
     AnalysisCandidateStatus,
     AnalysisJobStatus,
+    AnalysisRunStatus,
 )
 from services.application.app.analysis.reconciliation import ReconciliationAction
-from services.application.app.analysis.repository import DuplicateAnalysisCandidateRequest
 from services.application.app.analysis.review_inbox import (
     ReviewInboxNotFound,
     candidate_affordances,
     conflict_affordances,
     gate_finding_affordances,
 )
-from services.application.app.analysis.runner import AnalysisExtractionRunResult
 from services.application.app.analysis.service import (
     AnalysisNotFound,
     InvalidAnalysisCandidate,
-    InvalidCandidateSource,
     InvalidCandidateStateTransition,
     InvalidJobStateTransition,
 )
@@ -77,12 +74,13 @@ from services.llm_gateway.app.errors import ProviderError
 from ..api.dependencies import (
     _REQUIRE_PROJECT_OWNER,
     _REQUIRE_PROJECT_OWNER_BILLABLE,
+    analysis_run_charge,
     project_existence_check,
     require_authenticated_user,
     require_quota_standing,
 )
 from ..api.errors import (
-    _BILLABLE_400_404_409_502_CONFIG,
+    _BILLABLE_404_CONFIG,
     _BILLABLE_404_409_JUDGE,
     _ERRORS_JOB_RETRY,
     _BILLABLE_404_502_CONFIG,
@@ -139,18 +137,6 @@ def register_analysis(
             "confidence": candidate.confidence,
             "source_ref_ids": list(candidate.source_ref_ids),
             "payload": dict(candidate.payload),
-        }
-
-    def _analysis_run_payload(
-        result: AnalysisExtractionRunResult,
-    ) -> dict[str, object]:
-        return {
-            "job": _analysis_job_payload(result.job),
-            "candidates": [
-                _analysis_candidate_payload(candidate)
-                for candidate in result.candidates
-            ],
-            "idempotent_replay": result.job_idempotent_replay,
         }
 
     _require_project_exists = project_existence_check(core_sot)
@@ -223,76 +209,85 @@ def register_analysis(
             ) from exc
         return _analysis_job_payload(job)
 
+    def _analysis_run_state(project_id: str, job_id: str) -> dict[str, object]:
+        """분석 실행의 조회면(2026-12-04 브리프 D4=A) — POST 와 GET 이 같은 모양이다.
+
+        ``status`` 는 실행 요청의 큐 상태다(``queued|running|done``). ``done`` 은
+        정체성 판정까지 끝난 뒤다(D2=A). 실행 요청이 없는 옛 잡은 잡이 끝났으면
+        ``done``, 아니면 ``null``(접수된 적 없음)이다. 끝난 요청이 남아 있어도 그
+        뒤 재시도로 잡이 ``pending`` 이 됐으면 새 접수 전이므로 ``null`` 이다.
+        """
+        job = analysis.get_job(project_id=project_id, job_id=job_id)
+        run = analysis.get_run(project_id=project_id, job_id=job_id)
+        terminal = job.status in (
+            AnalysisJobStatus.SUCCEEDED, AnalysisJobStatus.FAILED)
+        if run is not None and (run.status is not AnalysisRunStatus.DONE
+                                or run.error is not None or terminal):
+            status: str | None = str(run.status)
+        elif terminal:
+            status = "done"
+        else:
+            status = None
+        shown = run if status is not None and run is not None else None
+        done = status == str(AnalysisRunStatus.DONE)
+        return {
+            "job_id": job_id,
+            "status": status,
+            "error": None if shown is None else shown.error,
+            "error_detail": None if shown is None else shown.error_detail,
+            "job": _analysis_job_payload(job),
+            "candidate_count": (
+                len(analysis.list_candidates(
+                    project_id=project_id, job_id=job_id))
+                if done and job.status is AnalysisJobStatus.SUCCEEDED else None
+            ),
+            "queued_at": None if shown is None else shown.queued_at,
+            "finished_at": None if shown is None else shown.finished_at,
+        }
+
     @app.post("/projects/{project_id}/analysis/jobs/{job_id}/run",
-              responses=_owned(_BILLABLE_400_404_409_502_CONFIG),
+              status_code=202,
+              responses=_owned(_BILLABLE_404_CONFIG),
               dependencies=_REQUIRE_PROJECT_OWNER_BILLABLE)
-    async def run_analysis_job(project_id: str, job_id: str) -> dict[str, object]:
+    async def run_analysis_job(
+        project_id: str, job_id: str, http_request: Request,
+    ) -> dict[str, object]:
+        # 분석 실행을 **비동기로 접수**한다(2026-12-04 브리프 D1~D6=A). 추출과
+        # 정체성 판정이 프록시 100초 상한을 넘겨 524 를 냈기 때문이다. LLM 없이
+        # 판정되는 거부(404·runner 미구성 503·과금 허용)는 접수 전에 응답하고,
+        # 실행·감사 scope·과금은 워커(AnalysisRunJobRunner)가 맡는다. 202 는 요청
+        # 경로에서 과금되지 않는다(Q1-b=A) — 입장 영수증을 차감 의도로 들고 간다.
+        #
+        # 이미 끝난 잡은 재실행하지 않고 현재 상태를 돌려준다(종전 replay 그대로).
+        # ``running`` 인데 활성 요청이 없는 잡(워커 밖에서 멈춘 잡)은 접수해 워커가
+        # ``interrupted`` 로 닫게 한다 — 그 상태에서 빠져나갈 길이 여기뿐이다(D3=A).
         try:
             _require_project_exists(project_id)
             job = analysis.get_job(project_id=project_id, job_id=job_id)
-            if job.status is not AnalysisJobStatus.PENDING:
-                candidates = analysis.list_candidates(
-                    project_id=project_id, job_id=job_id
-                )
-                return _analysis_run_payload(
-                    AnalysisExtractionRunResult(
-                        job=job,
-                        candidates=candidates,
-                        job_idempotent_replay=True,
-                        candidate_idempotent_replays=tuple(True for _ in candidates),
-                    )
-                )
-            if runner is None:
+            if job.status is AnalysisJobStatus.PENDING and runner is None:
                 raise HTTPException(
                     status_code=503,
                     detail="analysis runner is not configured",
                 )
-            # Observability seam C: the extractor's provider is wrapped, so the
-            # repair retry (extractor.py `_repair_once`) lands as its own record
-            # instead of hiding behind this one endpoint call. correlation_id is
-            # the job — every call made while running it belongs together.
-            with llm_call_scope(llm_call_audit, project_id=project_id,
-                                correlation_id=job_id):
-                result = await runner.run_job(
-                    project_id=project_id,
-                    job_id=job_id,
+            if job.status in (AnalysisJobStatus.PENDING,
+                              AnalysisJobStatus.RUNNING):
+                analysis.request_run(
+                    project_id=project_id, job_id=job_id,
+                    charge=analysis_run_charge(http_request),
                 )
+            return _analysis_run_state(project_id, job_id)
         except (AnalysisNotFound, NotFound) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except DuplicateAnalysisCandidateRequest as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except (
-            AnalysisExtractionError,
-            InvalidCandidateSource,
-            InvalidAnalysisCandidate,
-        ) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except ProviderError as exc:
-            # A Gateway/provider failure (timeout/unavailable/5xx) re-raised by
-            # the runner after it marks the job failed(provider_error) is an LLM
-            # error → 502, mirroring the compare endpoint's explicit branch. The
-            # generic catch below also maps to 502; this explicit branch keeps
-            # the intent legible and refactor-safe. (It must precede the generic
-            # ``except Exception`` catch; the 400/404/409 mappings above are for
-            # unrelated types, so their order is unaffected.)
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        except _STORAGE_ERRORS as exc:
-            # SoT v1.7.40 D2=A (owner decision 2026-07-24): a canonical store
-            # failure — from the project-exists gate, get_job, list_candidates, or
-            # a store write inside the runner — is not an upstream/LLM failure, so
-            # it is the store face of 503, not the 502 the generic catch below
-            # assigns. The 503 declaration already names this face (``_CONFIG_503``
-            # is wrapped with ``_with_storage_note``), so the declaration is
-            # unchanged; this branch is what makes the runtime match it and closes
-            # the precision gap v1.7.39 had to record as a pre-existing exception.
-            # It must precede the generic ``except Exception`` so the store failure
-            # is not swallowed into 502.
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return _analysis_run_payload(result)
+
+    @app.get("/projects/{project_id}/analysis/jobs/{job_id}/run",
+             responses=_owned(_ERRORS_404),
+             dependencies=_REQUIRE_PROJECT_OWNER)
+    async def get_analysis_run(project_id: str, job_id: str) -> dict[str, object]:
+        try:
+            _require_project_exists(project_id)
+            return _analysis_run_state(project_id, job_id)
+        except (AnalysisNotFound, NotFound) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post(
         "/projects/{project_id}/analysis/candidates/{candidate_id}/promote",

@@ -58,6 +58,52 @@ class AnalysisJobFailureReason(StrEnum):
     SCHEMA_INVALID = "schema_invalid"
     PROVIDER_ERROR = "provider_error"
     DUPLICATE_CONFLICT = "duplicate_conflict"
+    # 분석 실행 비동기 잡(2026-12-04 브리프 D3=A): 워커가 실행 중에 사라져 lease 가
+    # 만료된 잡. 재시도 쿨다운을 걸지 않는다 — 사용자의 실패가 아니라 배포·크래시다.
+    INTERRUPTED = "interrupted"
+
+
+class AnalysisRunStatus(StrEnum):
+    """분석 실행 요청의 큐 상태(브리프 D2=A). 분석 잡 상태와 별개다.
+
+    ``done`` 은 **정체성 판정까지 끝난 뒤**다 — 분석 잡은 추출 직후 ``succeeded``
+    가 되므로 그것만 보고 "완료"를 알리면 그룹이 아직 안 묶인 검토함이 보인다.
+    """
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisRunCharge:
+    """요청 경로가 입장에서 받은 차감 의도(브리프 D6=A). 워커가 이대로 정산한다.
+
+    리터럴·키는 요청 경로 그대로다 — 분석 버튼은 ``analysis_extract``(키 job_id),
+    최종 저장은 ``draft_finalize``(키 idempotency_key). ``confirmed`` 는 확인된
+    재실행의 +1(G4=A)을 워커까지 들고 간다.
+    """
+
+    user_id: str
+    action: str
+    dedupe_key: str
+    confirmed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisRunRequest:
+    job_id: str
+    project_id: str
+    status: AnalysisRunStatus
+    queued_at: datetime
+    claimed_at: datetime | None = None
+    finished_at: datetime | None = None
+    #: 실행 자체가 돌지 못한 사유(``runner_not_configured``·``not_found``·
+    #: ``storage_unavailable``·``internal_error``). 분석이 돌다 실패한 것은 분석
+    #: 잡의 ``failure_reason`` 이 말한다.
+    error: str | None = None
+    error_detail: str | None = None
+    charge: AnalysisRunCharge | None = None
 
 
 @dataclass(frozen=True, slots=True)

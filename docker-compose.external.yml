@@ -186,6 +186,38 @@ services:
       gateway:
         condition: service_healthy
 
+  analysis_run_worker:
+    # 분석 실행 워커(2026-12-04) — 판정 shortlist 가 검색 백엔드를 쓰므로
+    # generation_worker 와 같은 외부 백엔드 env·의존을 받는다.
+    environment:
+      EMBEDDING_SERVICE_URL: "${EMBEDDING_SERVICE_URL:?외부 임베딩 주소가 필요하다 (openai 형식이면 호스트 루트)}"
+      # `native`(우리 형식) 또는 `openai`. 코드가 get(name, DEFAULT) 로 읽으므로 콜론.
+      EMBEDDING_API_FORMAT: "${EMBEDDING_API_FORMAT:-native}"
+      # 아래 둘은 get(name) + falsy 검사라 **대시** — 빈 값이 빈 채로 넘어가야
+      # 코드의 "없음" 분기(모델 필수 오류 / 키 없이 호출)에 도달한다.
+      EMBEDDING_API_MODEL: "${EMBEDDING_API_MODEL-}"
+      EMBEDDING_API_KEY: "${EMBEDDING_API_KEY-}"
+      # 리랭커 — 비면 리랭킹 없음(정상 구성)이라 `:?` 가 아니다. 셋 다 코드가
+      # `get(name)` + falsy 검사로 읽으므로 **대시**다.
+      RERANK_API_URL: "${RERANK_API_URL-}"
+      RERANK_API_MODEL: "${RERANK_API_MODEL-}"
+      RERANK_API_KEY: "${RERANK_API_KEY-}"
+      # 키 폴백(오너 2026-08-22) — 리스트는 get+falsy 검사라 대시(빈 값 = unset),
+      # RPM 은 _env_float 이 빈 값을 float() 로 바꾸다 크래시하므로 콜론(기본 30).
+      # 표기 규칙의 근거는 tests/test_compose_backend_env.py 의 표기 셀들이 잠근다.
+      EMBEDDING_API_KEYS: "${EMBEDDING_API_KEYS-}"
+      EMBEDDING_KEY_RPM: "${EMBEDDING_KEY_RPM:-30}"
+      RERANK_API_KEYS: "${RERANK_API_KEYS-}"
+      RERANK_KEY_RPM: "${RERANK_KEY_RPM:-30}"
+      CHROMA_HOST: "${CHROMA_HOST:?외부 Chroma 호스트가 필요하다}"
+      CHROMA_PORT: "${EXTERNAL_CHROMA_PORT:-8000}"
+      ELASTICSEARCH_URL: "${ELASTICSEARCH_URL:?외부 Elasticsearch 주소가 필요하다}"
+    depends_on: !override
+      mongo:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+
   gateway:
     environment:
       # ★ base 는 `${LLAMA_BASE_URL:-http://host.docker.internal:9080}` 라 미설정이면

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from bson import ObjectId
-from pymongo import ASCENDING, MongoClient
+from pymongo import ASCENDING, MongoClient, ReturnDocument
 from pymongo.errors import (
     BulkWriteError,
     DuplicateKeyError,
@@ -24,6 +24,9 @@ from services.application.app.analysis.models import (
     AnalysisJobFailureReason,
     AnalysisJobStatus,
     AnalysisProvenance,
+    AnalysisRunCharge,
+    AnalysisRunRequest,
+    AnalysisRunStatus,
     AnalysisTask,
     immutable_payload,
 )
@@ -78,6 +81,8 @@ class MongoAnalysisRepository:
         self._jobs = self._db["analysis_jobs"]
         self._tasks = self._db["analysis_tasks"]
         self._candidates = self._db["analysis_candidates"]
+        # 분석 실행 요청(2026-12-04 브리프 D2=A). 문서 정체성은 job_id 하나다.
+        self._runs = self._db["analysis_run_requests"]
         self.ensure_indexes()
 
     @classmethod
@@ -126,6 +131,14 @@ class MongoAnalysisRepository:
             self._candidates.create_index(
                 [("project_id", ASCENDING), ("job_id", ASCENDING)],
                 name="analysis_candidates_by_job",
+            )
+            self._runs.create_index(
+                [("project_id", ASCENDING)],
+                name="analysis_run_requests_by_project",
+            )
+            self._runs.create_index(
+                [("status", ASCENDING), ("queued_at", ASCENDING)],
+                name="analysis_run_requests_claim",
             )
         except OperationFailure as exc:
             raise MongoAnalysisRepositorySetupError(
@@ -240,6 +253,54 @@ class MongoAnalysisRepository:
         self._jobs.delete_many({"project_id": project_id})
         self._tasks.delete_many({"project_id": project_id})
         self._candidates.delete_many({"project_id": project_id})
+        self._runs.delete_many({"project_id": project_id})
+
+    def enqueue_run(self, request: AnalysisRunRequest) -> AnalysisRunRequest:
+        # 끝난(또는 없는) 요청만 새 접수로 덮는다. 활성 요청이 있으면 필터가 비켜
+        # 가고, upsert 의 _id 충돌(DuplicateKeyError)이 "이미 활성"을 알린다
+        # (그룹 승인 잡과 같은 프리미티브).
+        try:
+            self._runs.replace_one(
+                {"_id": request.job_id,
+                 "status": {"$nin": [str(AnalysisRunStatus.QUEUED),
+                                     str(AnalysisRunStatus.RUNNING)]}},
+                _run_doc(request), upsert=True,
+            )
+        except DuplicateKeyError:
+            pass
+        else:
+            return request
+        existing = self._runs.find_one({"_id": request.job_id})
+        return _to_run(existing) if existing is not None else request
+
+    def get_run(self, job_id: str) -> AnalysisRunRequest | None:
+        doc = self._runs.find_one({"_id": job_id})
+        return _to_run(doc) if doc is not None else None
+
+    def claim_next_run(
+        self, *, now: datetime, stale_before: datetime
+    ) -> AnalysisRunRequest | None:
+        doc = self._runs.find_one_and_update(
+            {"$or": [
+                {"status": str(AnalysisRunStatus.QUEUED)},
+                {"status": str(AnalysisRunStatus.RUNNING),
+                 "claimed_at": {"$lte": stale_before}},
+            ]},
+            {"$set": {"status": str(AnalysisRunStatus.RUNNING),
+                      "claimed_at": now}},
+            sort=[("queued_at", ASCENDING), ("_id", ASCENDING)],
+            return_document=ReturnDocument.AFTER,
+        )
+        return _to_run(doc) if doc is not None else None
+
+    def finish_run(self, request: AnalysisRunRequest) -> bool:
+        result = self._runs.replace_one(
+            {"_id": request.job_id,
+             "status": str(AnalysisRunStatus.RUNNING),
+             "claimed_at": request.claimed_at},
+            _run_doc(request),
+        )
+        return result.matched_count == 1
 
     def _put_candidates_transactional(
         self, candidates: Sequence[tuple[AnalysisCandidate, str]]
@@ -388,4 +449,44 @@ def _to_candidate(doc: dict[str, Any]) -> AnalysisCandidate:
         source_ref_ids=tuple(doc["source_ref_ids"]),
         payload=immutable_payload(doc["payload"]),
         supersedes_candidate_id=doc.get("supersedes_candidate_id"),
+    )
+
+
+def _run_doc(request: AnalysisRunRequest) -> dict[str, Any]:
+    charge = request.charge
+    return {
+        "_id": request.job_id,
+        "project_id": request.project_id,
+        "status": str(request.status),
+        "queued_at": request.queued_at,
+        "claimed_at": request.claimed_at,
+        "finished_at": request.finished_at,
+        "error": request.error,
+        "error_detail": request.error_detail,
+        "charge": None if charge is None else {
+            "user_id": charge.user_id,
+            "action": charge.action,
+            "dedupe_key": charge.dedupe_key,
+            "confirmed": charge.confirmed,
+        },
+    }
+
+
+def _to_run(doc: dict[str, Any]) -> AnalysisRunRequest:
+    raw = doc.get("charge")
+    return AnalysisRunRequest(
+        job_id=doc["_id"],
+        project_id=doc["project_id"],
+        status=AnalysisRunStatus(doc["status"]),
+        queued_at=_aware(doc["queued_at"]),
+        claimed_at=_aware(doc.get("claimed_at")),
+        finished_at=_aware(doc.get("finished_at")),
+        error=doc.get("error"),
+        error_detail=doc.get("error_detail"),
+        charge=None if raw is None else AnalysisRunCharge(
+            user_id=raw["user_id"],
+            action=raw["action"],
+            dedupe_key=raw["dedupe_key"],
+            confirmed=bool(raw.get("confirmed", False)),
+        ),
     )

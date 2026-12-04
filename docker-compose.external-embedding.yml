@@ -16,7 +16,8 @@
 # ── 이 파일이 하는 일 ────────────────────────────────────────────────────────
 # 1. `embedding` 서비스를 profile 뒤로 보낸다(`local-models` — external.yml 과 같은
 #    이름). 기본 기동·빌드 어디에도 끌려들지 않는다. 되살리려면 `--profile local-models`.
-# 2. embedding 을 기다리던 세 서비스(application·worker·generation_worker)의
+# 2. embedding 을 기다리던 네 서비스(application·worker·generation_worker·
+#    analysis_run_worker)의
 #    `depends_on` 을 `!override` 로 통째로 교체한다 — **mongo·gateway·chroma·
 #    elasticsearch 는 그대로 기다린다**(이 조합에서는 진짜 필요하다).
 # 3. `EMBEDDING_SERVICE_URL` 을 필수로 만든다(`:?`). base 의 폴백은 방금 꺼둔
@@ -55,6 +56,19 @@ services:
         condition: service_healthy
 
   generation_worker:
+    environment:
+      EMBEDDING_SERVICE_URL: "${EMBEDDING_SERVICE_URL:?외부 임베딩 주소가 필요하다}"
+    depends_on: !override
+      mongo:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+
+  analysis_run_worker:
     environment:
       EMBEDDING_SERVICE_URL: "${EMBEDDING_SERVICE_URL:?외부 임베딩 주소가 필요하다}"
     depends_on: !override

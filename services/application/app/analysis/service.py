@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from numbers import Real
 from typing import Any, Protocol
 
@@ -17,6 +18,9 @@ from services.application.app.analysis.models import (
     AnalysisJobFailureReason,
     AnalysisJobStatus,
     AnalysisProvenance,
+    AnalysisRunCharge,
+    AnalysisRunRequest,
+    AnalysisRunStatus,
     AnalysisTask,
     CandidateSourceAnchor,
     CreateAnalysisJobResult,
@@ -119,6 +123,10 @@ _ALLOWED_JOB_TRANSITIONS: frozenset[tuple[AnalysisJobStatus, AnalysisJobStatus]]
 )
 
 
+#: 실행 요청이 "아직 끝나지 않았다"는 상태. 이 둘 중 하나면 새 접수는 기존 것을 돌려준다.
+_ACTIVE_RUN_STATUSES = frozenset({AnalysisRunStatus.QUEUED, AnalysisRunStatus.RUNNING})
+
+
 _PreparedCandidateRecord = tuple[
     AnalysisCandidateRecordRequest,
     AnalysisTask,
@@ -139,6 +147,7 @@ class InMemoryAnalysisRepository:
         self._job_request_index: dict[tuple[str, str, str], str] = {}
         self._task_request_index: dict[tuple[str, str, AnalysisCandidateType], str] = {}
         self._candidate_request_index: dict[tuple[str, str, str], str] = {}
+        self.runs: dict[str, AnalysisRunRequest] = {}
 
     def next_job_id(self) -> str:
         self._job_seq += 1
@@ -242,6 +251,43 @@ class InMemoryAnalysisRepository:
         self._job_request_index = {k: v for k, v in self._job_request_index.items() if k[0] != project_id}
         self._task_request_index = {k: v for k, v in self._task_request_index.items() if k[0] != project_id}
         self._candidate_request_index = {k: v for k, v in self._candidate_request_index.items() if k[0] != project_id}
+        self.runs = {jid: r for jid, r in self.runs.items() if r.project_id != project_id}
+
+    def enqueue_run(self, request: AnalysisRunRequest) -> AnalysisRunRequest:
+        existing = self.runs.get(request.job_id)
+        if existing is not None and existing.status in _ACTIVE_RUN_STATUSES:
+            return existing
+        self.runs[request.job_id] = request
+        return request
+
+    def get_run(self, job_id: str) -> AnalysisRunRequest | None:
+        return self.runs.get(job_id)
+
+    def claim_next_run(
+        self, *, now: datetime, stale_before: datetime
+    ) -> AnalysisRunRequest | None:
+        claimable = sorted(
+            (run for run in self.runs.values()
+             if run.status is AnalysisRunStatus.QUEUED
+             or (run.status is AnalysisRunStatus.RUNNING
+                 and run.claimed_at is not None
+                 and run.claimed_at <= stale_before)),
+            key=lambda run: (run.queued_at, run.job_id),
+        )
+        if not claimable:
+            return None
+        claimed = replace(claimable[0], status=AnalysisRunStatus.RUNNING,
+                          claimed_at=now)
+        self.runs[claimed.job_id] = claimed
+        return claimed
+
+    def finish_run(self, request: AnalysisRunRequest) -> bool:
+        current = self.runs.get(request.job_id)
+        if (current is None or current.status is not AnalysisRunStatus.RUNNING
+                or current.claimed_at != request.claimed_at):
+            return False
+        self.runs[request.job_id] = request
+        return True
 
 
 class AnalysisService:
@@ -363,6 +409,68 @@ class AnalysisService:
         counted = replace(updated, retry_count=job.retry_count + 1)
         self._repo.update_job(counted)
         return counted
+
+    def mark_job_interrupted(
+        self, *, project_id: str, job_id: str, detail: str
+    ) -> AnalysisJob:
+        """실행 중에 워커가 사라진 잡을 닫는다(2026-12-04 브리프 D3=A).
+
+        ``failed_at`` 을 찍지 않는다 — 쿨다운은 "실패 직후의 재시도 나열"을 막는
+        장치인데, 이 실패는 사용자가 만든 것이 아니라 배포·크래시다. 사람이 곧바로
+        다시 누를 수 있어야 한다.
+        """
+        job = self._transition_job(
+            project_id=project_id,
+            job_id=job_id,
+            target=AnalysisJobStatus.FAILED,
+            failure_reason=AnalysisJobFailureReason.INTERRUPTED,
+            failure_detail=detail,
+        )
+        cleared = replace(job, failed_at=None)
+        self._repo.update_job(cleared)
+        return cleared
+
+    # ------------------------------------------------- 실행 요청 (브리프 D2=A)
+
+    def request_run(
+        self, *, project_id: str, job_id: str,
+        charge: AnalysisRunCharge | None,
+    ) -> AnalysisRunRequest:
+        """분석 실행을 접수한다. 활성 요청이 있으면 그것을 돌려준다(이중 실행 없음)."""
+        self._require_job(project_id, job_id)
+        return self._repo.enqueue_run(AnalysisRunRequest(
+            job_id=job_id, project_id=project_id,
+            status=AnalysisRunStatus.QUEUED, queued_at=self._clock(),
+            charge=charge,
+        ))
+
+    def get_run(
+        self, *, project_id: str, job_id: str
+    ) -> AnalysisRunRequest | None:
+        run = self._repo.get_run(job_id)
+        if run is None or run.project_id != project_id:
+            return None
+        return run
+
+    def claim_next_run(
+        self, *, claim_timeout_seconds: float
+    ) -> AnalysisRunRequest | None:
+        now = self._clock()
+        return self._repo.claim_next_run(
+            now=now,
+            stale_before=now - timedelta(seconds=claim_timeout_seconds),
+        )
+
+    def finish_run(
+        self, run: AnalysisRunRequest, *,
+        error: str | None = None, error_detail: str | None = None,
+    ) -> AnalysisRunRequest:
+        finished = replace(
+            run, status=AnalysisRunStatus.DONE, finished_at=self._clock(),
+            error=error, error_detail=error_detail,
+        )
+        self._repo.finish_run(finished)
+        return finished
 
     def _transition_job(
         self,

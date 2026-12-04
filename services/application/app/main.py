@@ -98,6 +98,10 @@ from services.application.app.analysis.identity_group_approval_runner import (
     DEFAULT_CLAIM_TIMEOUT_SECONDS as DEFAULT_GROUP_APPROVAL_CLAIM_TIMEOUT_SECONDS,
     GroupApprovalJobRunner,
 )
+from services.application.app.analysis.run_worker import (
+    DEFAULT_CLAIM_TIMEOUT_SECONDS as DEFAULT_ANALYSIS_RUN_CLAIM_TIMEOUT_SECONDS,
+    AnalysisRunJobRunner,
+)
 from services.application.app.analysis.identity_judge import (
     TerminalJsonIdentityJudge,
     seed_analysis_identity_judge_template,
@@ -159,6 +163,7 @@ from services.application.app.observability.llm_call_scope import (
 )
 from services.application.app.quota.enforcement import (
     AdmissionMutex,
+    AnalysisRunCharger,
     GenerationJobCharger,
     GroupApprovalJobCharger,
     QuotaCharge,
@@ -1813,6 +1818,13 @@ def build_group_approval_runner() -> GroupApprovalJobRunner:
     return app.state.group_approval_runner
 
 
+def build_analysis_run_worker() -> AnalysisRunJobRunner:
+    """분석 실행 워커의 실행기 — ``build_group_approval_runner`` 와 같은 이유로
+    create_app 의 조립 본문에서 꺼낸다."""
+    app = create_app(include_product=False, include_admin=False)
+    return app.state.analysis_run_worker
+
+
 # 라우터 분해(R1, 2026-08-05): register 함수를 create_app 이 호출한다.
 #
 # **이 import 의 위치는 이제 자유롭다**(2026-08-06 공유 prelude 추출). 종전에는
@@ -2225,6 +2237,22 @@ def create_app(
             DEFAULT_GROUP_APPROVAL_CLAIM_TIMEOUT_SECONDS,
         ),
     )
+    # 분석 실행 비동기 잡(2026-12-04 브리프 D1~D6=A): ``/run`` 과 최종 저장은 접수만
+    # 하고 이 실행기를 워커(scripts/analysis_run_worker.py)가 돈다. 그룹 승인과 같은
+    # 이유로 이 조립 본문을 그대로 빌린다(``build_analysis_run_worker``) — runner 가
+    # 추출기·정체성 판정·후보 색인 outbox 까지 위에서 조립한 묶음 전체를 쓴다.
+    app.state.analysis_run_worker = AnalysisRunJobRunner(
+        analysis=analysis,
+        runner=runner,
+        llm_call_audit=llm_call_audit,
+        charge=AnalysisRunCharger(
+            enforcement=app.state.quota, users=users,
+        ).charge,
+        claim_timeout_seconds=_env_float(
+            "ANALYSIS_RUN_CLAIM_TIMEOUT_SECONDS",
+            DEFAULT_ANALYSIS_RUN_CLAIM_TIMEOUT_SECONDS,
+        ),
+    )
 
     # ``/auth`` is product-side: the browser logs in through the product origin
     # (nginx sends only ``/api/admin/`` to the admin service), and the session
@@ -2305,7 +2333,7 @@ def create_app(
         app, core_sot=core_sot, sync_outbox=sync_outbox, activity=activity,
         writing_generation_jobs=writing_generation_jobs,
         writing_scratch=writing_scratch,
-        analysis=analysis, runner=runner, llm_call_audit=llm_call_audit,
+        analysis=analysis, runner=runner,
     )
 
     # 장면 메모 표면(Slice 1 읽기 2 + Slice 2 쓰기 1). activity 는 `scene_note_saved`

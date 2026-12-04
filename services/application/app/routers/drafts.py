@@ -15,7 +15,7 @@ byte-동일이다.
 
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query, Request
 
 from services.application.app.core_sot.service import (
     AlreadyFinalized,
@@ -63,13 +63,14 @@ from ..api.errors import (
 from ..api.dependencies import (
     _REQUIRE_PROJECT_OWNER,
     _REQUIRE_PROJECT_OWNER_BILLABLE,
+    analysis_run_charge,
     require_authenticated_user,
 )
 
 
 def register_drafts(
     app, *, core_sot, sync_outbox, activity, writing_generation_jobs, writing_scratch,
-    analysis=None, runner=None, llm_call_audit=None,
+    analysis=None, runner=None,
 ) -> None:
     def _require_migrated_scene(draft) -> None:
         try:
@@ -690,6 +691,7 @@ def register_drafts(
     )
     async def finalize_draft(
         project_id: str, draft_id: str, request: SaveDraftRequest,
+        http_request: Request,
         current=Depends(require_authenticated_user),
     ) -> dict[str, object]:
         try:
@@ -748,10 +750,15 @@ def register_drafts(
             if not finalized.idempotent_replay:
                 if runner is None:
                     raise RuntimeError("analysis runner is not configured")
-                from services.application.app.observability.llm_call_scope import llm_call_scope
-                with llm_call_scope(llm_call_audit, project_id=project_id,
-                                    correlation_id=job.id):
-                    job = (await runner.run_job(project_id=project_id, job_id=job.id)).job
+                # 분석 실행 비동기 잡(2026-12-04 브리프 D5=A): 저장은 여기서 끝내고
+                # 분석은 **접수만** 한다 — 동기 분석이 프록시 100초를 넘겨, 이미
+                # 끝난 저장이 화면에 524 실패로 보였다. 실행·감사·과금은 분석
+                # 워커가 맡고(``draft_finalize`` 리터럴·키 그대로, D6=A), 편집기는
+                # 실행 조회 API 로 끝을 기다린다.
+                analysis.request_run(
+                    project_id=project_id, job_id=job.id,
+                    charge=analysis_run_charge(http_request),
+                )
         except Exception as exc:
             analysis_error = str(exc)
             if job is not None:

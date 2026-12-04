@@ -347,7 +347,8 @@ class ExternalOverrideTest(unittest.TestCase):
         }
         services = [name for name, env in self.by_service.items()
                     if "EMBEDDING_SERVICE_URL" in env]
-        self.assertEqual(len(services), 3, "임베딩을 받는 서비스가 셋이어야 한다")
+        # 분석 실행 워커(2026-12-04)가 넷째다 — 판정 shortlist 가 검색 백엔드를 쓴다.
+        self.assertEqual(len(services), 4, "임베딩을 받는 서비스가 넷이어야 한다")
         for service in services:
             for name, (literal, form) in expected.items():
                 with self.subTest(service=service, variable=name):
