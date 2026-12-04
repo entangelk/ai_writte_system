@@ -2071,34 +2071,47 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
     // 실패로 보이던 결함의 처방 — 저장과 분석이 두 단계로 나뉜다.
     // under-strict: 접수(pending)를 완료로 읽으면 첫 단정이 문다.
     // over-strict: 분석 완료 뒤에도 진행 중 문장이 남으면 마지막 단정이 문다.
+    // 실행 조회 응답을 붙잡아 두고 "저장 완료 · 분석 진행 중" 중간 상태를 먼저 본다.
+    let releaseRun: ((value: ReturnType<typeof response>) => void) | undefined;
+    const pendingRun = new Promise<ReturnType<typeof response>>((resolve) => {
+      releaseRun = resolve;
+    });
     const fetchMock = mockFetch(
       { body: project },
       { body: draft },
       { body: { versions: [version1] } },
       { body: detail(version1, "본문") },
       finalizeResponse(version2, "pending"),
-      {
-        body: {
-          job_id: "aj1", status: "done", error: null, error_detail: null,
-          job: { id: "aj1", status: "succeeded" }, candidate_count: 3,
-          queued_at: null, finished_at: null,
-        },
-      },
-      {
-        body: {
-          ...draft,
-          finalized_snapshot_id: "s2",
-          analysis_snapshot_id: "s2",
-          analysis_status: "succeeded",
-          analysis_job_id: "aj1",
-        },
-      },
     );
+    fetchMock.mockImplementationOnce(() => pendingRun);
+    fetchMock.mockResolvedValueOnce(response({
+      body: {
+        ...draft,
+        finalized_snapshot_id: "s2",
+        analysis_snapshot_id: "s2",
+        analysis_status: "succeeded",
+        analysis_job_id: "aj1",
+      },
+    }));
 
     renderEditor();
     const status = await screen.findByLabelText("작업 상태");
     await userEvent.click(screen.getByRole("button", { name: "최종 저장·분석" }));
 
+    expect(
+      await screen.findByText("최종 저장이 완료되었습니다. 분석은 서버에서 진행 중입니다."),
+    ).toBeInTheDocument();
+    expectOnly(status, FINALITY_LABELS, "최종 저장됨");
+    expectOnly(status, ANALYSIS_LABELS, "분석 진행 중");
+    expect(screen.queryByText("최종 저장과 분석이 완료되었습니다")).not.toBeInTheDocument();
+
+    releaseRun?.(response({
+      body: {
+        job_id: "aj1", status: "done", error: null, error_detail: null,
+        job: { id: "aj1", status: "succeeded" }, candidate_count: 3,
+        queued_at: null, finished_at: null,
+      },
+    }));
     expect(
       await screen.findByText("최종 저장과 분석이 완료되었습니다"),
     ).toBeInTheDocument();
