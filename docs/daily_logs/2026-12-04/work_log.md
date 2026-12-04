@@ -73,3 +73,56 @@
 ### Next steps
 
 - 오너가 D1~D4를 확정하면 구현 슬라이스에 착수하고, 같은 슬라이스에서 SoT를 개정한다(202 접수, 진행 조회 operation +1, 새 worker 서비스).
+
+## 그룹 승인 비동기 잡 구현 (SoT v1.9.1)
+
+### Goals
+
+- 오너가 확정한 결정 브리프 D1~D4=A대로 그룹 승인을 비동기 잡으로 옮긴다.
+
+### Decisions
+
+- **오너 결정**: D1~D4 전부 추천안 A다. 전용 worker, POST 202와 그룹 키 진행 조회, 자동 재시도 없음, 검토함 안 폴링이다. 결정 근거는 브리프에 있다. 프록시 100초 상한이 LLM 지연(오늘 판정 1회 90~250초)과 맞지 않고, 같은 원인의 선례(v1.8.84·v1.9.0)가 이미 잡으로 옮겼다.
+- 구현하며 브리프 서술과 달리 한 것 두 가지(브리프 "Owner decisions"에 기록):
+  - 잡 상태를 진행 문서에 얹지 않고 별도 컬렉션 `candidate_identity_group_approval_jobs`에 뒀다. 잡만 있는 그룹을 진행 문서가 있는 그룹으로 읽으면 `approve_group`의 재구성 분기와 변경 계수가 달라진다. 같은 승인 진행 서비스가 소유해 project·탈퇴 파기 경로가 인자 변경 없이 잡 문서도 지운다.
+  - 재방문 복원은 이 탭에서 접수한 그룹 하나를 sessionStorage에 기억하는 방식이다. 검토함을 열 때마다 그룹별 조회를 보내지 않기 위해서다. 다른 탭에서 접수한 승인은 다시 누르면 서버가 같은 활성 잡을 돌려준다.
+- 워커 조립은 `create_app(include_product=False, include_admin=False)`에서 빌린다(`build_group_approval_runner`). 승인 패스가 쓰는 서비스 묶음 전체를 두 번째 조립으로 복제하면 배포에서만 갈리는 누락이 생길 수 있어서다.
+- 과금은 생성 잡과 같은 축으로 워커가 한다. 202는 요청 경로에서 무과금이고, 패스가 끝나고 provider를 불렀을 때만 `identity_group_approve` 1회다. dedupe 키는 접수마다 새로 만드는 `request_id`다.
+- lease 기본값은 900초다. 판정 1회가 250초까지 관측됐고 lease가 패스 전체를 덮어야 실행 중인 잡을 다른 claim이 가로채지 않는다.
+
+### Completed work
+
+- 백엔드
+  - `analysis/identity_group_approvals.py`: 잡 모델(`GroupApprovalJob`·`GroupApprovalJobResult`·`GroupApprovalJobStatus`)과 저장 계약(`enqueue_job`·`get_job`·`claim_next_job`·`finish_job`)을 추가했다. 활성 잡이 있으면 재접수는 그 잡을 돌려주고, `finish_job`은 claim 시각이 같을 때만 쓴다.
+  - `analysis/identity_group_approvals_mongo.py`: 잡 컬렉션(인덱스 2개: project, status+queued_at), 원자적 claim(`find_one_and_update`), 파기를 추가했다.
+  - `analysis/identity_group_review.py`: 승인 패스 앞부분을 읽기 전용 `_plan_approval`로 분리했다. `request_approval`이 그것으로 404·409·503을 접수 전에 판정한 뒤 잡을 넣는다. 오케스트레이션 본문은 그대로다.
+  - `analysis/identity_group_approval_runner.py`(신규): 잡을 claim해 `approve_group`을 돌린다. 감사 scope(`correlation_id`=group_id)·parse_error 재분류·활동 로그 1행·과금을 맡는다. 패스가 못 돈 사유는 잡 `error`로 남기고 예외를 밖으로 흘리지 않는다.
+  - `routers/analysis.py`: POST approve는 202와 진행 상태를 반환한다. 새 `GET …/groups/{group_id}/approval`(owner, 무료)을 추가했다. operation 112→113.
+  - `quota/enforcement.py`: `charge_completed_group_approval`·`GroupApprovalJobCharger`.
+  - `scripts/identity_group_approval_worker.py`(신규)와 compose `identity_group_approval_worker` 서비스(Mongo·gateway만 의존)를 추가했다.
+- 프런트
+  - `api/client.ts`: `IdentityGroupApprovalState`·`getIdentityGroupApproval`을 추가했다.
+  - `review/ReviewInbox.tsx`: 접수 직후 한 번, 이후 3초마다 조회한다. 진행 표시에 "진행: 반영 N건 / 후보 M건"을 보이고, 잡 오류는 사유별 문구로 알린 뒤 목록을 다시 읽는다. 재방문하면 sessionStorage 표식으로 이어 보인다.
+  - OpenAPI 타입을 재생성했다.
+- 문서: SoT v1.9.1, 브리프 결정 기록, plans 색인 상태, README 계약 버전, CHANGELOG, HANDOFF.
+
+### 검증
+
+- 백엔드 전체 3,162개 통과·1개 건너뜀·2개 실패였다. 실패는 operation tier 수(112→113)와 README 계약 버전 표기였고, 둘을 고친 뒤 해당 파일 174개가 통과했다.
+- 실 Mongo(test-mongo) 잡 셀 6개(왕복·이중 접수 흡수·끝난 잡 재접수·lease claim·빼앗긴 lease·파기)가 통과했다.
+- 프런트 전체 44개 파일 543개 통과, 빌드 완료.
+- 변이는 체크포인트 커밋 뒤 하나씩 적용하고 `git checkout`으로 원복했다. 원복 후 매번 `git status`가 비어 있었다.
+
+| 변이 | 위치 | 실패한 셀 |
+|---|---|---|
+| 인메모리 재접수가 활성 잡을 덮음(활성 검사 제거) | `identity_group_approvals.py` `enqueue_job` | `GroupApproveAsyncJobTest::test_resubmitting_an_active_job_does_not_queue_a_second_pass` |
+| 과금 조건 `provider_calls > 0` → `>= 0` | `identity_group_approval_runner.py` `execute` | `GroupApproveAsyncJobTest::test_the_worker_charges_once_only_when_it_called_the_provider` |
+| 과금 조건 `> 0` → `> 99`(과금 안 함) | 같은 줄 | 같은 셀 |
+| Mongo 재접수 필터의 `$nin` 목록을 비움 | `identity_group_approvals_mongo.py` `enqueue_job` | `MongoCandidateIdentityGroupApprovalLiveRoundTripTest::test_an_active_job_absorbs_a_second_enqueue` |
+| Mongo claim에서 lease 조건 제거 | 같은 파일 `claim_next_job` | `…LiveRoundTripTest::test_claim_takes_only_queued_or_lease_expired_jobs` |
+| POST가 접수 뒤 패스를 요청 안에서 실행 | `routers/analysis.py` approve | `test_post_only_enqueues_and_the_worker_runs_the_pass` 외 9셀 |
+| 프런트 첫 조회를 간격만큼 미룸(`polled = true`) | `ReviewInbox.tsx` `followApproval` | `follows a running approval until the worker finishes it` 외 5셀 |
+
+### Next steps
+
+- 분석 실행(`…/jobs/{id}/run`)의 동기 경로는 별도 브리프 대상이다(HANDOFF).
