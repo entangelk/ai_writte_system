@@ -35,6 +35,7 @@ def _repo_with_indexes(*, fail_on_name: str | None = None):
     repo._jobs = _FakeCollection(fail_on_name=fail_on_name)
     repo._tasks = _FakeCollection(fail_on_name=fail_on_name)
     repo._candidates = _FakeCollection(fail_on_name=fail_on_name)
+    repo._runs = _FakeCollection(fail_on_name=fail_on_name)
     return repo
 
 
@@ -88,6 +89,16 @@ class MongoAnalysisIndexSetupTests(unittest.TestCase):
                     [("project_id", 1), ("job_id", 1)],
                     {"name": "analysis_candidates_by_job"},
                 ),
+            ],
+        )
+        # 분석 실행 요청(2026-12-04 D2=A): 파기용 project 인덱스와 claim 정렬 인덱스.
+        self.assertEqual(
+            repo._runs.calls,
+            [
+                ([("project_id", 1)],
+                 {"name": "analysis_run_requests_by_project"}),
+                ([("status", 1), ("queued_at", 1)],
+                 {"name": "analysis_run_requests_claim"}),
             ],
         )
 
