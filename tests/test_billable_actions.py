@@ -2,8 +2,8 @@
 
 브리프 ``08-0-billable-request-boundary-decisions.md`` **B6=A**(오너 2026-08-03).
 부모 계획 §5의 불변식 "새 AI 경로가 quota 적용 여부를 분류하지 않은 채 조용히 열리면
-테스트가 실패해야 한다"를 규칙이 아니라 **강제**로 만든다 — 단 그 강제의 사정거리는
-**scope를 여는 route까지**다(맨 아래 Coverage 클래스의 "여전히 못 잡는 것" 참조).
+테스트가 실패해야 한다"를 **scope를 여는 경로와 글 생성 잡을 접수하는 경로**에
+강제한다(맨 아래 Coverage 클래스의 "여전히 못 잡는 것" 참조).
 선례는 새 포트에 분류를
 강요하는 ``test_compose_exposure.py``와 tier 전수 가드
 ``test_auth_api.py::CombinedBoundaryMatrixTest``다.
@@ -15,9 +15,8 @@
   경로를 남겨 두면 실패한다.
 
 **여기서 잠그지 않는 것**: repair 호출이 자기 레코드로 남는다는 사실은
-``test_llm_call_sites.py``·``test_llm_call_scope.py``가 이미 잠근다. 그 사실과 이 파일의
-"모든 유료 경로가 scope 를 연다"가 합쳐져야 B2 의 관측 요구(내부 호출이 전부 관측
-안에 있다)가 성립하므로, 두 파일을 함께 읽어야 한다.
+``test_llm_call_sites.py``·``test_llm_call_scope.py``가 이미 잠근다. 이 파일은 유료 동작을 실제 호출의 관측 테스트에 연결한다. 글 생성의 관측 범위는
+접수 API 대신 워커에서 시작한다.
 """
 
 from __future__ import annotations
@@ -92,18 +91,23 @@ class BillableActionInventoryTest(unittest.TestCase):
             "빈 본문을 보게 된다",
         )
 
-    def test_every_provider_calling_operation_is_classified(self) -> None:
-        """B6 양방향 핵심 셀.
-
-        under-strict: LLM 을 부르는 endpoint 를 표에 안 넣으면 왼쪽에 남아 실패.
-        over-strict: provider 를 안 부르는 경로를 표에 넣으면 오른쪽에 남아 실패.
-        """
+    def test_every_provider_calling_or_queueing_operation_is_classified(self) -> None:
+        """Both direct calls and submitted work require admission and classification."""
         opens_scope = {
             operation
             for operation, body in self.bodies.items()
             if "llm_call_scope(" in body
         }
-        self.assertEqual(opens_scope, set(BILLABLE_OPERATIONS))
+        enqueues_generation = {
+            operation
+            for operation, body in self.bodies.items()
+            if "writing_generation_jobs.enqueue(" in body
+        }
+        self.assertEqual(enqueues_generation, {
+            ("/projects/{project_id}/writing/generate", "post"),
+        })
+        self.assertTrue(opens_scope.isdisjoint(enqueues_generation))
+        self.assertEqual(opens_scope | enqueues_generation, set(BILLABLE_OPERATIONS))
 
     def test_every_classified_action_is_a_live_operation(self) -> None:
         # 경로 오타와 삭제된 endpoint 를 잡는다. 위 셀은 파싱 결과끼리 비교하므로
@@ -146,16 +150,16 @@ class BillableActionInventoryTest(unittest.TestCase):
 
 
 class SameLogicalRequestTest(unittest.TestCase):
-    """B5=A — 비동기 실행과 재시도는 같은 논리 요청이라 표에 없다."""
+    """B5=A — 접수·백그라운드 실행·재시도는 같은 논리 요청이다."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.bodies = _route_bodies(create_app())
 
-    def test_the_generation_worker_is_observed_but_not_billed(self) -> None:
+    def test_the_generation_worker_is_observed_without_a_second_billable_route(self) -> None:
         # 워커는 route 가 아니라 위 전수 가드의 사각지대다. 두 가지를 함께 단정한다:
         # ① provider 를 부르므로 **관측**은 되어야 한다(B2 의 관측 요구)
-        # ② 그러나 enqueue 한 writing_generate 와 같은 논리 요청이라 **과금은 안 된다**
+        # ② 작업자가 성공을 정산하며 별도 유료 경로로 분류하지 않는다
         source = _GENERATION_WORKER.read_text(encoding="utf-8")
         self.assertIn("llm_call_scope(", source)
         self.assertNotIn(
@@ -202,8 +206,8 @@ class BillableActionObservabilityCoverageTest(unittest.TestCase):
     #: 유료 동작 → 그 동작에서 **레코드가 실제로 남는 것**을 단정하는 기존 셀.
     COVERAGE: dict[str, tuple[str, str, str]] = {
         "writing_generate": (
-            "tests.test_llm_call_sites", "EndpointOpensAScopeTest",
-            "test_generate_endpoint_scopes_planner_and_generation"),
+            "tests.test_llm_call_sites", "GenerationWorkerOpensAScopeTest",
+            "test_worker_records_the_generation_it_runs"),
         "writing_gate": (
             "tests.test_writing_gate", "WritingGateObservabilityTest",
             "test_successful_gate_call_is_recorded_with_its_derived_quality_score"),

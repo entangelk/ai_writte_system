@@ -422,7 +422,7 @@ class _NoWriteCoreSotService(CoreSotService):
         raise AssertionError("writing/report must not save a draft")
 
 
-def _http(provider=None, *, package=None, with_context=True, context_error=None,
+def _http(*, package=None, with_context=True, context_error=None,
           report_service=None, core_service=None,
           writing_generation_job_service=None):
     core_sot = core_service or CoreSotService(InMemoryCoreSotRepository())
@@ -451,7 +451,7 @@ class WritingGenerateApiTest(unittest.TestCase):
         provider = _FakeProvider(content="이어진 장면.")
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
         client, project_id, context = _http(
-            provider, package=_package(), writing_generation_job_service=jobs,
+            package=_package(), writing_generation_job_service=jobs,
         )
         response = client.post(
             f"/projects/{project_id}/writing/generate",
@@ -477,7 +477,7 @@ class WritingGenerateApiTest(unittest.TestCase):
         self.assertEqual(item.candidate_text, "이어진 장면.")
         self.assertEqual(item.id, result.result_scratch_id)
 
-    def test_start_next_intent_binding_rejects_invalid_pairs_before_provider(self):
+    def test_start_next_intent_binding_rejects_invalid_pairs_before_enqueue(self):
         cases = (
             (
                 "append_with_next_unit",
@@ -511,8 +511,8 @@ class WritingGenerateApiTest(unittest.TestCase):
         )
         for name, extra, detail in cases:
             with self.subTest(name=name):
-                provider = _FakeProvider()
-                client, project_id, _ = _http(provider)
+                jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
+                client, project_id, _ = _http(writing_generation_job_service=jobs)
                 response = client.post(
                     f"/projects/{project_id}/writing/generate",
                     json={"request_id": f"wr-{name}",
@@ -520,13 +520,10 @@ class WritingGenerateApiTest(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response.json()["detail"], detail)
-                self.assertIsNone(
-                    provider.last_request,
-                    "invalid start-next intent bindings must fail before provider call",
-                )
+                self.assertIsNone(jobs.claim_next())
 
     def test_unsupported_task_type_returns_400(self):
-        client, project_id, _ = _http(_FakeProvider())
+        client, project_id, _ = _http()
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "x", "task_type": "revise"},
@@ -534,7 +531,7 @@ class WritingGenerateApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_missing_project_returns_404(self):
-        client, _project_id, _ = _http(_FakeProvider())
+        client, _project_id, _ = _http()
         response = client.post(
             "/projects/ghost/writing/generate",
             json={"request_id": "wr1", "instruction": "x"},
@@ -550,12 +547,11 @@ class WritingGenerationBudgetTest(unittest.TestCase):
         """Guard the old lower caps and preserve the independent input budget."""
         for preset in (None, "short", "medium", "long"):
             with self.subTest(preset=preset):
-                provider = _FakeProvider()
                 jobs = WritingGenerationJobService(
                     InMemoryWritingGenerationJobRepository()
                 )
                 client, project_id, context = _http(
-                    provider, package=_package(), writing_generation_job_service=jobs,
+                    package=_package(), writing_generation_job_service=jobs,
                 )
                 body = {
                     "request_id": "wr1", "instruction": "이어서 써줘.",
@@ -573,19 +569,19 @@ class WritingGenerationBudgetTest(unittest.TestCase):
                 self.assertEqual(job.output_length, preset or "short")
                 self.assertEqual(job.max_output_tokens, 15_000)
                 self.assertEqual(job.max_tokens, 512)
-                self.assertIsNone(provider.last_request)
                 self.assertIsNone(context.last_request)
 
-    def test_unknown_preset_is_400_and_never_reaches_model(self):
-        provider = _FakeProvider()
-        client, project_id, _ = _http(provider, package=_package())
+    def test_unknown_preset_is_400_and_is_not_queued(self):
+        jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
+        client, project_id, _ = _http(writing_generation_job_service=jobs)
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "x",
-                  "output_length": "epic"},
+                  "output_length": "epic",
+                  "current_position": {"draft_id": "d1", "version_id": "v1"}},
         )
         self.assertEqual(response.status_code, 400)
-        self.assertIsNone(provider.last_request)
+        self.assertIsNone(jobs.claim_next())
 
     def test_output_cap_can_be_configured_independently(self):
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
@@ -969,9 +965,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
 
     _POSITION = {"draft_id": "d1", "version_id": "v1"}
 
-    def _http(self, *, provider=None, jobs=None):
-        return _http(provider, package=_package(),
-                     writing_generation_job_service=jobs)
+    def _http(self, *, jobs=None):
+        return _http(writing_generation_job_service=jobs)
 
     def _async_body(self, request_id="wr1", output_length="medium"):
         return {
@@ -981,9 +976,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
 
     def test_medium_preset_enqueues_job_and_returns_202(self):
         # under-strict (async fire): medium + current_position → 202, job pending.
-        provider = _FakeProvider(content="should not be used")
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, context = self._http(provider=provider, jobs=jobs)
+        client, project_id, context = self._http(jobs=jobs)
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json=self._async_body(output_length="medium"),
@@ -996,16 +990,12 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         self.assertEqual(body["job"]["project_id"], project_id)
         self.assertEqual(body["job"]["draft_id"], "d1")
         self.assertEqual(body["job"]["version_id"], "v1")
-        # The endpoint did NOT run the pipeline — that is the worker's job, so the
-        # provider AND context search were never consulted. (Dropping the async
-        # branch would call generate + context and set both last_request fields.)
-        self.assertIsNone(provider.last_request)
+        # Context search belongs to the worker, after the request is accepted.
         self.assertIsNone(context.last_request)
 
     def test_long_preset_also_enqueues(self):
-        provider = _FakeProvider()
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = self._http(provider=provider, jobs=jobs)
+        client, project_id, _ = self._http(jobs=jobs)
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json=self._async_body(output_length="long"),
@@ -1016,9 +1006,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
     def test_async_without_current_position_is_400(self):
         # under-strict: the pad is per-draft, so async with no anchor has nowhere
         # to display. Removing the 400 would enqueue an unanchored job.
-        provider = _FakeProvider()
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = self._http(provider=provider, jobs=jobs)
+        client, project_id, _ = self._http(jobs=jobs)
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "x",
@@ -1029,22 +1018,19 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         self.assertEqual(jobs.list_for_draft(project_id, "d1"), ())
 
     def test_short_without_current_position_is_400(self):
-        provider = _FakeProvider(content="ok")
-        client, project_id, _ = self._http(provider=provider)
+        client, project_id, _ = self._http()
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "x",
                   "output_length": "short"},  # no current_position
         )
         self.assertEqual(response.status_code, 400)
-        self.assertIsNone(provider.last_request)
 
     def test_async_is_idempotent_on_request_id(self):
         # same (project_id, request_id) re-POST returns the SAME job, not a second
         # generation. Dropping the idempotency lookup creates a duplicate.
-        provider = _FakeProvider()
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = self._http(provider=provider, jobs=jobs)
+        client, project_id, _ = self._http(jobs=jobs)
         body = self._async_body()
         first = client.post(f"/projects/{project_id}/writing/generate", json=body)
         second = client.post(f"/projects/{project_id}/writing/generate", json=body)
@@ -1062,7 +1048,7 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         # too-coarse key (project-only or request-only) would collapse these into a
         # replay — this test bites if the key is narrowed.
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = self._http(provider=_FakeProvider(), jobs=jobs)
+        client, project_id, _ = self._http(jobs=jobs)
         first = client.post(
             f"/projects/{project_id}/writing/generate",
             json=self._async_body(request_id="wr-a"),
@@ -1081,15 +1067,11 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         self.assertFalse(second["idempotent_replay"])
         self.assertNotEqual(first["job"]["job_id"], second["job"]["job_id"])
 
-    def test_async_bypasses_sync_only_503_checks(self):
-        # SoT §272: the async branch must NOT consult the sync-only writing /
-        # context_search 503 guards — the endpoint uses neither for async (the
-        # worker has its own gateway/context). With BOTH services unconfigured an
-        # async preset still enqueues and returns 202. over-strict mutation: hoisting
-        # either 503 guard above the async branch turns this 202 into a 503.
+    def test_enqueue_without_context_search_in_the_api_process(self):
+        # The worker has its own context search collaborator.
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
         client, project_id, _ = _http(
-            provider=None, with_context=False,
+            with_context=False,
             writing_generation_job_service=jobs,
         )
         response = client.post(
@@ -1103,9 +1085,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         # The worker (2b) writes the result to scratch; the endpoint must not, so a
         # refresh right after enqueue shows no premature candidate. (If the endpoint
         # re-used the sync scratch-save, an empty-text premature entry would appear.)
-        provider = _FakeProvider()
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = self._http(provider=provider, jobs=jobs)
+        client, project_id, _ = self._http(jobs=jobs)
         client.post(f"/projects/{project_id}/writing/generate",
                     json=self._async_body())
         scratch = client.get(
@@ -1114,9 +1095,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         self.assertEqual(scratch["items"], [])
 
     def test_get_generation_job_returns_status(self):
-        provider = _FakeProvider()
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = self._http(provider=provider, jobs=jobs)
+        client, project_id, _ = self._http(jobs=jobs)
         job_id = client.post(
             f"/projects/{project_id}/writing/generate",
             json=self._async_body(),
@@ -1130,7 +1110,7 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         self.assertIsNone(body["failure_reason"])
 
     def test_get_generation_job_404_unknown(self):
-        client, project_id, _ = self._http(provider=_FakeProvider())
+        client, project_id, _ = self._http()
         response = client.get(
             f"/projects/{project_id}/writing/generation-jobs/wgj:ghost"
         )
@@ -1140,7 +1120,7 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         # GET falls under the spec's "404 미발견" arm when the path project itself
         # never existed (_require_project_exists guard). Distinct from unknown-job
         # and wrong-project: a nonexistent project must 404 before any job lookup.
-        client, _project_id, _ = self._http(provider=_FakeProvider())
+        client, _project_id, _ = self._http()
         response = client.get(
             "/projects/ghost/writing/generation-jobs/wgj:any"
         )
@@ -1149,9 +1129,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
     def test_get_generation_job_404_wrong_project(self):
         # project-scoped: a job enqueued under project A is not readable via
         # project B's path (MVP single-user, but the invariant still holds).
-        provider = _FakeProvider()
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_a, _ = self._http(provider=provider, jobs=jobs)
+        client, project_a, _ = self._http(jobs=jobs)
         project_b = client.post("/projects", json={"name": "Other"}).json()["id"]
         job_id = client.post(
             f"/projects/{project_a}/writing/generate",
@@ -1166,9 +1145,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         # Seed succeeded + failed jobs directly via the service, then GET each. The
         # terminal fields (result_scratch_id / failure_reason / failure_detail) must
         # round-trip through the response_model on both terminal states.
-        provider = _FakeProvider()
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = self._http(provider=provider, jobs=jobs)
+        client, project_id, _ = self._http(jobs=jobs)
 
         def _enqueue(request_id, output_length):
             return jobs.enqueue(
@@ -1208,8 +1186,7 @@ class WritingGenerationJobRetryTest(unittest.TestCase):
 
     def _seed(self):
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = _http(_FakeProvider(), package=_package(),
-                                      writing_generation_job_service=jobs)
+        client, project_id, _ = _http(writing_generation_job_service=jobs)
         return client, project_id, jobs
 
     def _enqueue(self, jobs, project_id, request_id="wr1"):
@@ -1294,8 +1271,7 @@ class WritingGenerationJobEnvelopeKeyTest(unittest.TestCase):
 
     def _seed(self):
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = _http(_FakeProvider(),
-                                      writing_generation_job_service=jobs)
+        client, project_id, _ = _http(writing_generation_job_service=jobs)
         job_id = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "x",
@@ -1319,8 +1295,7 @@ class WritingGenerationJobEnvelopeKeyTest(unittest.TestCase):
 
     def test_accepted_envelope_keys_are_complete(self):
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = _http(_FakeProvider(),
-                                      writing_generation_job_service=jobs)
+        client, project_id, _ = _http(writing_generation_job_service=jobs)
         body = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "x",
@@ -1462,17 +1437,16 @@ class AutoNextSceneApiTest(unittest.TestCase):
     - GET .../drafts/{id}/scene-draft 는 version 이 없는 장면의 초안만 준다.
     """
 
-    def _setup(self, *, provider=None):
+    def _setup(self):
         core = CoreSotService(InMemoryCoreSotRepository())
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        provider = provider or _FakeProvider(content="생성문")
         client, project_id, _ = _http(
-            provider, package=_package(), core_service=core,
+            package=_package(), core_service=core,
             writing_generation_job_service=jobs)
         chapter = core.create_chapter(project_id=project_id, title="장 1")
         scene = core.create_scene(
             project_id=project_id, chapter_id=chapter.id, title="장면 1")
-        return client, core, jobs, provider, project_id, chapter, scene
+        return client, core, jobs, project_id, chapter, scene
 
     def _next_body(self, scene, *, output_length="long", request_id="wr-next"):
         return {
@@ -1486,7 +1460,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
     def test_start_next_unit_is_409_when_a_next_scene_exists(self):
         for output_length in ("short", "long"):
             with self.subTest(output_length=output_length):
-                client, core, jobs, provider, project_id, chapter, scene = (
+                client, core, jobs, project_id, chapter, scene = (
                     self._setup())
                 core.create_scene(
                     project_id=project_id, chapter_id=chapter.id, title="장면 2")
@@ -1496,11 +1470,10 @@ class AutoNextSceneApiTest(unittest.TestCase):
                     json=self._next_body(scene, output_length=output_length))
 
                 self.assertEqual(response.status_code, 409)
-                self.assertIsNone(provider.last_request)
                 self.assertEqual(jobs.list_for_draft(project_id, scene.id), ())
 
     def test_start_next_unit_from_the_last_scene_is_accepted(self):
-        client, core, jobs, _provider, project_id, chapter, scene = self._setup()
+        client, core, jobs, project_id, chapter, scene = self._setup()
         follower = core.create_scene(
             project_id=project_id, chapter_id=chapter.id, title="보관 장면")
         core.archive_draft(project_id=project_id, draft_id=follower.id)
@@ -1514,7 +1487,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
         self.assertEqual(job.intent, "start_next_unit")
 
     def test_append_is_never_blocked_by_a_next_scene(self):
-        client, core, _jobs, _provider, project_id, chapter, scene = self._setup()
+        client, core, _jobs, project_id, chapter, scene = self._setup()
         core.create_scene(
             project_id=project_id, chapter_id=chapter.id, title="장면 2")
         body = self._next_body(scene)
@@ -1527,7 +1500,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
 
     def test_draft_state_reports_whether_a_next_scene_exists(self):
-        client, core, _jobs, _provider, project_id, chapter, scene = self._setup()
+        client, core, _jobs, project_id, chapter, scene = self._setup()
         url = f"/projects/{project_id}/writing/draft-state"
 
         self.assertFalse(
@@ -1541,7 +1514,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
             client.get(url, params={"draft_id": follower.id}).json()["next_scene_exists"])
 
     def test_active_job_list_returns_only_pending_and_running_for_the_draft(self):
-        client, core, jobs, _provider, project_id, chapter, scene = self._setup()
+        client, core, jobs, project_id, chapter, scene = self._setup()
         other = core.create_scene(
             project_id=project_id, chapter_id=chapter.id, title="다른 장면")
 
@@ -1572,7 +1545,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
             {item["status"] for item in items}, {"running", "pending"})
 
     def test_active_job_list_is_404_for_an_unknown_draft(self):
-        client, _core, _jobs, _provider, project_id, _chapter, _scene = (
+        client, _core, _jobs, project_id, _chapter, _scene = (
             self._setup())
         response = client.get(
             f"/projects/{project_id}/writing/draft-state",
@@ -1580,7 +1553,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_scene_draft_is_served_until_the_scene_has_a_version(self):
-        client, core, _jobs, _provider, project_id, _chapter, scene = self._setup()
+        client, core, _jobs, project_id, _chapter, scene = self._setup()
         opened = core.open_next_scene_draft(
             project_id=project_id, current_draft_id=scene.id,
             title="장면 2", body="초안 본문", request_id="wr-1")
@@ -1597,7 +1570,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
         self.assertIsNone(client.get(url).json()["body"])
 
     def test_scene_draft_is_none_for_a_plain_scene_and_404_for_a_ghost(self):
-        client, _core, _jobs, _provider, project_id, _chapter, scene = (
+        client, _core, _jobs, project_id, _chapter, scene = (
             self._setup())
         plain = client.get(f"/projects/{project_id}/drafts/{scene.id}/scene-draft")
         self.assertEqual(plain.status_code, 200)
@@ -1664,20 +1637,9 @@ class ReviseTextTest(unittest.TestCase):
                 package=_package()))
 
     def _http(self):
-        from services.application.app.writing.scratch import (
-            InMemoryWritingScratchRepository, WritingScratchService)
-        scratch = WritingScratchService(InMemoryWritingScratchRepository())
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        provider = _FakeProvider(content="고친 글.")
-        core = CoreSotService(InMemoryCoreSotRepository())
-        app = create_app(
-            service=core,
-            context_search_service=_FakeContextSearch(_package()),
-            writing_scratch_service=scratch,
-            writing_generation_job_service=jobs)
-        client = _TestClient(app)
-        project_id = client.post("/projects", json={"name": "Novel"}).json()["id"]
-        return client, project_id, scratch, jobs, provider
+        client, project_id, _ = _http(writing_generation_job_service=jobs)
+        return client, project_id, jobs
 
     def _body(self, target, **overrides):
         body = {
@@ -1692,14 +1654,13 @@ class ReviseTextTest(unittest.TestCase):
 
     def test_even_a_short_original_is_revised_in_the_background(self):
         # A short original still queues and gets the same ceiling as continuation.
-        client, project_id, _scratch, jobs, provider = self._http()
+        client, project_id, jobs = self._http()
 
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json=self._body("짧은 원문.", output_length="short"))
 
         self.assertEqual(response.status_code, 202)
-        self.assertIsNone(provider.last_request)
         job = jobs.get(response.json()["job"]["job_id"])
         self.assertEqual(job.task_type, "revise_text")
         self.assertEqual(job.output_length, "long")
@@ -1708,7 +1669,7 @@ class ReviseTextTest(unittest.TestCase):
         self.assertEqual(job.target_start, 7)
 
     def test_long_original_runs_as_a_background_job_carrying_the_target(self):
-        client, project_id, _scratch, jobs, provider = self._http()
+        client, project_id, jobs = self._http()
 
         response = client.post(
             f"/projects/{project_id}/writing/generate",
@@ -1716,7 +1677,6 @@ class ReviseTextTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json()["job"]["output_length"], "long")
-        self.assertIsNone(provider.last_request)
         job = jobs.get(response.json()["job"]["job_id"])
         self.assertEqual(job.target_text, "가" * 2000)
         self.assertEqual(job.target_start, 7)
