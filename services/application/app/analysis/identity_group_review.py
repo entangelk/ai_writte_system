@@ -49,7 +49,7 @@ step을 재실행하지 않는다.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from services.application.app.analysis.candidate_review import (
     CandidateReviewService,
@@ -63,6 +63,7 @@ from services.application.app.analysis.compare import (
 from services.application.app.analysis.identity_group_approvals import (
     CandidateIdentityGroupApproval,
     CandidateIdentityGroupApprovalService,
+    GroupApprovalJob,
     GroupApprovalStep,
     GroupApprovalStepStatus,
 )
@@ -80,6 +81,19 @@ from services.application.app.analysis.service import AnalysisService
 from services.application.app.memory.models import MemoryEntry, MemoryStatus
 from services.application.app.memory.service import MemoryService
 from services.llm_gateway.app.errors import ProviderError
+
+
+@dataclass(frozen=True, slots=True)
+class _ApprovalPlan:
+    """``_plan_approval`` 의 산출 — 승인 패스가 이어 받는 상태 그대로."""
+
+    group: Any
+    members: Any
+    stored: CandidateIdentityGroupApproval | None
+    steps: dict[str, GroupApprovalStep]
+    canonical: MemoryEntry | None
+    changed: int
+    runnable: list[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,15 +334,10 @@ class CandidateIdentityGroupReviewService:
 
     # --- Slice 5 — 그룹 승인 -------------------------------------------------
 
-    async def approve_group(
+    def _plan_approval(
         self, *, project_id: str, group_id: str, expected_revision: int
-    ) -> GroupApproveResult:
-        """첫 eligible 멤버 승격 → 나머지를 그 canonical로 수렴시킨다.
-
-        멱등은 진행 문서가 쥔다(D1=A): 같은 revision 재호출은 applied step을
-        건너뛰고 failed/pending만 이어간다. 스토리지 실패는 잡지 않고 흘려
-        전역 503로 간다(step마다 저장하므로 재호출이 이어간다).
-        """
+    ) -> "_ApprovalPlan":
+        """승인 패스의 읽기 전용 계획 — 저장소에 쓰지 않는다(접수 검사가 재사용)."""
         group = self._identity.get_group(project_id, group_id)
         if group.status is IdentityGroupStatus.CLOSED:
             raise CandidateIdentityGroupNotFoundError(
@@ -417,6 +426,56 @@ class CandidateIdentityGroupReviewService:
             raise CompareJudgeNotConfigured(
                 "group approval needs the compare judge but none is configured"
             )
+        return _ApprovalPlan(
+            group=group, members=members, stored=stored, steps=steps,
+            canonical=canonical, changed=changed, runnable=runnable,
+        )
+
+    def request_approval(
+        self, *, project_id: str, group_id: str, expected_revision: int,
+        requested_by: str | None,
+    ) -> GroupApprovalJob:
+        """그룹 승인을 비동기 잡으로 접수한다(2026-12-04 브리프 D1=A·D2=A).
+
+        LLM 없이 판정되는 거부(404 closed·409 revision·503 judge 미구성)는 접수
+        전에 그대로 올린다 — 할 일이 없는 요청을 큐에 넣지 않는다. 판정은 워커가
+        ``approve_group`` 으로 다시 계획하므로 여기의 계획은 버린다(읽기 전용).
+        이미 활성인 잡이 있으면 그 잡을 돌려준다(이중 접수 없음).
+        """
+        self._plan_approval(
+            project_id=project_id, group_id=group_id,
+            expected_revision=expected_revision,
+        )
+        return self._approvals.enqueue_job(
+            project_id=project_id, group_id=group_id,
+            expected_revision=expected_revision, requested_by=requested_by,
+        )
+
+    def approval_state(
+        self, *, project_id: str, group_id: str
+    ) -> tuple[GroupApprovalJob | None, CandidateIdentityGroupApproval | None]:
+        """조회면(D2=A) — 잡과 진행 문서를 함께 돌려준다(진행 중 step 표시용)."""
+        return (
+            self._approvals.get_job(project_id, group_id),
+            self._approvals.get(project_id, group_id),
+        )
+
+    async def approve_group(
+        self, *, project_id: str, group_id: str, expected_revision: int
+    ) -> GroupApproveResult:
+        """첫 eligible 멤버 승격 → 나머지를 그 canonical로 수렴시킨다.
+
+        멱등은 진행 문서가 쥔다(D1=A): 같은 revision 재호출은 applied step을
+        건너뛰고 failed/pending만 이어간다. 스토리지 실패는 잡지 않고 흘려
+        전역 503로 간다(step마다 저장하므로 재호출이 이어간다).
+        """
+        plan = self._plan_approval(
+            project_id=project_id, group_id=group_id,
+            expected_revision=expected_revision,
+        )
+        group, members, stored = plan.group, plan.members, plan.stored
+        steps, canonical = plan.steps, plan.canonical
+        changed, runnable = plan.changed, plan.runnable
 
         def _sorted_steps() -> tuple[GroupApprovalStep, ...]:
             return tuple(

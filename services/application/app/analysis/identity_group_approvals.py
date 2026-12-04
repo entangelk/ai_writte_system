@@ -15,9 +15,10 @@ step 하나가 끝날 때마다 문서 전체를 다시 저장해 mid-loop 실�
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Callable, Protocol
+from uuid import uuid4
 
 from services.application.app.analysis.identity_groups import truncate_to_ms
 
@@ -56,8 +57,63 @@ class CandidateIdentityGroupApproval:
     updated_at: datetime | None
 
 
+class GroupApprovalJobStatus(StrEnum):
+    """그룹 승인 잡의 수명(비동기 잡 브리프 2026-12-04 D1=A·D2=A).
+
+    step 상태(위 다섯 값)와 따로 둔다 — 잡은 "패스가 돌았는가"이고 step은 "멤버가
+    어디까지 반영됐는가"다. 자동 재시도(D3-B)를 나중에 열어도 step 리터럴은 무변이다.
+    """
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+
+
+_ACTIVE_JOB_STATUSES = (GroupApprovalJobStatus.QUEUED, GroupApprovalJobStatus.RUNNING)
+
+
+@dataclass(frozen=True, slots=True)
+class GroupApprovalJobResult:
+    """끝난 패스의 관측 스냅샷. 무변경 패스는 진행 문서를 쓰지 않으므로(Slice 5)
+    결과를 잡 문서에 따로 남겨야 조회가 그 패스의 steps 를 보여 줄 수 있다."""
+
+    expected_revision: int
+    canonical_memory_id: str | None
+    steps: tuple[GroupApprovalStep, ...]
+    changed: int
+
+
+@dataclass(frozen=True, slots=True)
+class GroupApprovalJob:
+    """그룹당 1문서(``group_id`` 가 키 — D2=A). 재접수는 같은 문서를 덮는다.
+
+    ``request_id`` 는 접수마다 새로 만든다 — 워커 정산의 dedupe 키다(같은 잡의
+    lease 재차지는 같은 키라 원장 한 행, 사람이 다시 누른 재개는 새 키).
+    ``error`` 는 패스가 아예 돌지 못한 사유다(``revision_mismatch``·``not_found``·
+    ``judge_not_configured``·``storage_unavailable``·``internal_error``). 멤버
+    국소 실패(판정 실패)는 여기가 아니라 step 의 ``failed`` 다.
+    """
+
+    group_id: str
+    project_id: str
+    request_id: str
+    expected_revision: int
+    requested_by: str | None
+    status: GroupApprovalJobStatus
+    queued_at: datetime
+    claimed_at: datetime | None = None
+    finished_at: datetime | None = None
+    error: str | None = None
+    error_detail: str | None = None
+    result: GroupApprovalJobResult | None = None
+
+
 class CandidateIdentityGroupApprovalRepository(Protocol):
-    """승인 진행의 저장 계약. 문서의 정체성은 (project, group)이다."""
+    """승인 진행의 저장 계약. 문서의 정체성은 (project, group)이다.
+
+    잡(2026-12-04)은 진행 문서와 **다른 문서**다 — 잡만 있는 그룹을 "진행이
+    저장된 그룹"으로 읽으면 승인 패스의 재구성 분기(reconcile)가 달라진다.
+    """
 
     def save(
         self, approval: CandidateIdentityGroupApproval
@@ -67,12 +123,31 @@ class CandidateIdentityGroupApprovalRepository(Protocol):
         self, project_id: str, group_id: str
     ) -> CandidateIdentityGroupApproval | None: ...
 
+    def enqueue_job(self, job: GroupApprovalJob) -> GroupApprovalJob:
+        """활성(queued·running) 잡이 없을 때만 ``job`` 을 저장한다. 반환값은 저장된
+        잡이거나 이미 활성인 잡이다(이중 접수 없음)."""
+
+    def get_job(
+        self, project_id: str, group_id: str
+    ) -> GroupApprovalJob | None: ...
+
+    def claim_next_job(
+        self, *, now: datetime, stale_before: datetime
+    ) -> GroupApprovalJob | None:
+        """가장 먼저 접수된 queued 잡, 또는 lease 가 만료된 running 잡을 원자적으로
+        running 으로 옮겨 돌려준다."""
+
+    def finish_job(self, job: GroupApprovalJob) -> bool:
+        """``job.claimed_at`` 이 저장된 값과 같을 때만 쓴다 — lease 를 빼앗긴 워커가
+        새 주인의 상태를 덮지 않게 한다."""
+
     def purge_project(self, project_id: str) -> None: ...
 
 
 class InMemoryCandidateIdentityGroupApprovalRepository:
     def __init__(self) -> None:
         self._docs: dict[tuple[str, str], CandidateIdentityGroupApproval] = {}
+        self._jobs: dict[str, GroupApprovalJob] = {}
 
     def save(self, approval: CandidateIdentityGroupApproval) -> None:
         self._docs[(approval.project_id, approval.group_id)] = approval
@@ -82,11 +157,61 @@ class InMemoryCandidateIdentityGroupApprovalRepository:
     ) -> CandidateIdentityGroupApproval | None:
         return self._docs.get((project_id, group_id))
 
+    def enqueue_job(self, job: GroupApprovalJob) -> GroupApprovalJob:
+        existing = self._jobs.get(job.group_id)
+        if existing is not None and existing.status in _ACTIVE_JOB_STATUSES:
+            return existing
+        self._jobs[job.group_id] = job
+        return job
+
+    def get_job(
+        self, project_id: str, group_id: str
+    ) -> GroupApprovalJob | None:
+        job = self._jobs.get(group_id)
+        return job if job is not None and job.project_id == project_id else None
+
+    def claim_next_job(
+        self, *, now: datetime, stale_before: datetime
+    ) -> GroupApprovalJob | None:
+        claimable = [
+            job for job in self._jobs.values()
+            if job.status is GroupApprovalJobStatus.QUEUED
+            or (
+                job.status is GroupApprovalJobStatus.RUNNING
+                and job.claimed_at is not None
+                and job.claimed_at <= stale_before
+            )
+        ]
+        if not claimable:
+            return None
+        job = min(claimable, key=lambda item: (item.queued_at, item.group_id))
+        claimed = replace(
+            job, status=GroupApprovalJobStatus.RUNNING, claimed_at=now
+        )
+        self._jobs[job.group_id] = claimed
+        return claimed
+
+    def finish_job(self, job: GroupApprovalJob) -> bool:
+        current = self._jobs.get(job.group_id)
+        if (
+            current is None
+            or current.status is not GroupApprovalJobStatus.RUNNING
+            or current.claimed_at != job.claimed_at
+        ):
+            return False
+        self._jobs[job.group_id] = job
+        return True
+
     def purge_project(self, project_id: str) -> None:
         self._docs = {
             key: doc
             for key, doc in self._docs.items()
             if key[0] != project_id
+        }
+        self._jobs = {
+            key: job
+            for key, job in self._jobs.items()
+            if job.project_id != project_id
         }
 
 
@@ -131,6 +256,49 @@ class CandidateIdentityGroupApprovalService:
     ) -> CandidateIdentityGroupApproval | None:
         return self._repo.get(project_id, group_id)
 
+    # --- 비동기 잡(2026-12-04 브리프 D1=A·D2=A) ---------------------------------
+
+    def enqueue_job(
+        self, *, project_id: str, group_id: str, expected_revision: int,
+        requested_by: str | None,
+    ) -> GroupApprovalJob:
+        return self._repo.enqueue_job(
+            GroupApprovalJob(
+                group_id=group_id, project_id=project_id,
+                request_id=f"gaj:{uuid4().hex}",
+                expected_revision=expected_revision,
+                requested_by=requested_by,
+                status=GroupApprovalJobStatus.QUEUED,
+                queued_at=self._clock(),
+            )
+        )
+
+    def get_job(
+        self, project_id: str, group_id: str
+    ) -> GroupApprovalJob | None:
+        return self._repo.get_job(project_id, group_id)
+
+    def claim_next_job(
+        self, *, claim_timeout_seconds: float
+    ) -> GroupApprovalJob | None:
+        now = self._clock()
+        return self._repo.claim_next_job(
+            now=now, stale_before=now - timedelta(seconds=claim_timeout_seconds)
+        )
+
+    def finish_job(
+        self, job: GroupApprovalJob, *, result: GroupApprovalJobResult | None,
+        error: str | None = None, error_detail: str | None = None,
+    ) -> GroupApprovalJob:
+        finished = replace(
+            job, status=GroupApprovalJobStatus.DONE,
+            finished_at=self._clock(), result=result,
+            error=error, error_detail=error_detail,
+        )
+        self._repo.finish_job(finished)
+        return finished
+
     def purge_project(self, project_id: str) -> None:
         # project 파기의 승인 진행 다리 — execute_project_purge 가 호출한다.
+        # 잡 문서도 같은 project 자식이라 같은 호출이 지운다.
         self._repo.purge_project(project_id)

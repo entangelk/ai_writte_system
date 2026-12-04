@@ -94,6 +94,10 @@ from services.application.app.analysis.identity_group_approvals import (
 from services.application.app.analysis.identity_group_review import (
     CandidateIdentityGroupReviewService,
 )
+from services.application.app.analysis.identity_group_approval_runner import (
+    DEFAULT_CLAIM_TIMEOUT_SECONDS as DEFAULT_GROUP_APPROVAL_CLAIM_TIMEOUT_SECONDS,
+    GroupApprovalJobRunner,
+)
 from services.application.app.analysis.identity_judge import (
     TerminalJsonIdentityJudge,
     seed_analysis_identity_judge_template,
@@ -156,6 +160,7 @@ from services.application.app.observability.llm_call_scope import (
 from services.application.app.quota.enforcement import (
     AdmissionMutex,
     GenerationJobCharger,
+    GroupApprovalJobCharger,
     QuotaCharge,
     QuotaEnforcementService,
 )
@@ -1797,6 +1802,17 @@ def build_async_generation_collaborators() -> GenerationCollaborators | None:
     )
 
 
+def build_group_approval_runner() -> GroupApprovalJobRunner:
+    """그룹 승인 워커의 실행기 — create_app 과 **같은 조립 본문**에서 꺼낸다.
+
+    어떤 표면도 등록하지 않는 앱(``include_product=False, include_admin=False``)을
+    만들어 조립만 빌린다. 워커 전용 조립을 따로 두면 승인 패스가 쓰는 서비스 하나를
+    빠뜨려도 테스트는 초록인 채 배포에서만 갈린다(``ObservedProvider`` 선례).
+    """
+    app = create_app(include_product=False, include_admin=False)
+    return app.state.group_approval_runner
+
+
 # 라우터 분해(R1, 2026-08-05): register 함수를 create_app 이 호출한다.
 #
 # **이 import 의 위치는 이제 자유롭다**(2026-08-06 공유 prelude 추출). 종전에는
@@ -2189,6 +2205,25 @@ def create_app(
     app.state.quota = (
         quota_enforcement_service
         or _default_quota_enforcement_service(writing_generation_jobs)
+    )
+    # 그룹 승인 비동기 잡(2026-12-04 브리프 D1=A): 승인 POST 는 202 로 접수만 하고
+    # 이 실행기를 워커(scripts/identity_group_approval_worker.py)가 돈다. 여기서
+    # 조립하는 이유는 생성 워커와 다르다 — 승인 패스는 위에서 조립한 서비스 묶음
+    # 전체(정본 기억·후보 검토·판정·outbox)를 쓰므로, 워커가 두 번째 조립을 갖는
+    # 대신 이 본문을 그대로 빌린다(``build_group_approval_runner``). 테스트도 같은
+    # 실행기를 ``app.state`` 에서 꺼내 돌린다.
+    app.state.group_approval_runner = GroupApprovalJobRunner(
+        review=identity_group_review,
+        approvals=identity_group_approvals,
+        llm_call_audit=llm_call_audit,
+        activity=activity,
+        charge=GroupApprovalJobCharger(
+            enforcement=app.state.quota, users=users,
+        ).charge,
+        claim_timeout_seconds=_env_float(
+            "GROUP_APPROVAL_CLAIM_TIMEOUT_SECONDS",
+            DEFAULT_GROUP_APPROVAL_CLAIM_TIMEOUT_SECONDS,
+        ),
     )
 
     # ``/auth`` is product-side: the browser logs in through the product origin

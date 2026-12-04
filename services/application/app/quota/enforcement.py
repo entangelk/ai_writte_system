@@ -552,6 +552,25 @@ class QuotaEnforcementService:
             dedupe_key=request_id,
         )
 
+    def charge_completed_group_approval(
+        self, *, user_id: str, member_created_at: datetime,
+        target_project_id: str, request_id: str,
+    ) -> None:
+        """비동기 그룹 승인 패스가 provider 를 불러 끝났다(2026-12-04). 주체는 워커다.
+
+        요청 경로가 202 로 접수만 하므로(Q1-b=A 와 같은 축) 차감이 워커로 왔다.
+        ``request_id`` 는 접수마다 새 키라 lease 재차지로 같은 잡이 다시 돌아도 한
+        행이고, 사람이 다시 누른 재개는 종전처럼 새 1회다.
+        """
+
+        self._record(
+            user_id=user_id,
+            member_created_at=member_created_at,
+            target_project_id=target_project_id,
+            action="identity_group_approve",
+            dedupe_key=request_id,
+        )
+
     # ------------------------------------------------------------ 재생 (S-1 국소 C)
 
     def store_replay_response(self, charge: QuotaCharge, body: bytes) -> None:
@@ -658,4 +677,39 @@ class GenerationJobCharger:
         except Exception:  # noqa: BLE001 — 차감은 생성을 실패시키지 않는다
             logger.exception(
                 "charging the successful generation job %s failed", job.id
+            )
+
+
+class GroupApprovalJobCharger:
+    """그룹 승인 워커가 원장에 쓰는 다리 — ``GenerationJobCharger`` 와 같은 규칙.
+
+    **절대 올리지 않는다**: 차감 실패가 이미 반영된 승인을 실패로 보이게 하면 안 된다.
+    """
+
+    def __init__(
+        self, *, enforcement: QuotaEnforcementService, users: MemberLookup
+    ) -> None:
+        self._enforcement = enforcement
+        self._users = users
+
+    def charge(self, job) -> None:
+        try:
+            if job.requested_by is None:
+                return
+            member = self._users.get_by_id(job.requested_by)
+            if member is None:
+                logger.warning(
+                    "group approval %s finished for an unknown user %s; "
+                    "not charged", job.group_id, job.requested_by,
+                )
+                return
+            self._enforcement.charge_completed_group_approval(
+                user_id=job.requested_by,
+                member_created_at=member.created_at,
+                target_project_id=job.project_id,
+                request_id=job.request_id,
+            )
+        except Exception:  # noqa: BLE001 — 차감은 승인을 실패시키지 않는다
+            logger.exception(
+                "charging the finished group approval %s failed", job.group_id
             )

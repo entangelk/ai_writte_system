@@ -10,11 +10,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from pymongo import ASCENDING, MongoClient
-from pymongo.errors import OperationFailure
+from pymongo import ASCENDING, MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from services.application.app.analysis.identity_group_approvals import (
     CandidateIdentityGroupApproval,
+    GroupApprovalJob,
+    GroupApprovalJobResult,
+    GroupApprovalJobStatus,
     GroupApprovalStep,
     GroupApprovalStepStatus,
 )
@@ -42,6 +45,8 @@ class MongoCandidateIdentityGroupApprovalRepository:
         self._client = client
         db = client[db_name]
         self._approvals = db["candidate_identity_group_approvals"]
+        # 비동기 잡(2026-12-04) — 진행 문서와 다른 컬렉션(저장 계약 docstring 참조).
+        self._jobs = db["candidate_identity_group_approval_jobs"]
         self._ensure_indexes()
 
     @classmethod
@@ -55,6 +60,14 @@ class MongoCandidateIdentityGroupApprovalRepository:
             self._approvals.create_index(
                 [("project_id", ASCENDING)],
                 name="candidate_identity_group_approvals_by_project",
+            )
+            self._jobs.create_index(
+                [("project_id", ASCENDING)],
+                name="candidate_identity_group_approval_jobs_by_project",
+            )
+            self._jobs.create_index(
+                [("status", ASCENDING), ("queued_at", ASCENDING)],
+                name="candidate_identity_group_approval_jobs_claim",
             )
         except OperationFailure as exc:
             raise MongoCandidateIdentityGroupApprovalRepositorySetupError(
@@ -74,8 +87,60 @@ class MongoCandidateIdentityGroupApprovalRepository:
             return None
         return _to_approval(doc)
 
+    def enqueue_job(self, job: GroupApprovalJob) -> GroupApprovalJob:
+        # 끝난(또는 없는) 잡만 새 접수로 덮는다. 활성 잡이 있으면 필터가 비켜
+        # 가고, upsert 의 _id 충돌(DuplicateKeyError)이 "이미 활성"을 알린다.
+        try:
+            self._jobs.replace_one(
+                {"_id": job.group_id,
+                 "status": {"$nin": [str(s) for s in (
+                     GroupApprovalJobStatus.QUEUED,
+                     GroupApprovalJobStatus.RUNNING)]}},
+                _job_doc(job), upsert=True,
+            )
+        except DuplicateKeyError:
+            pass
+        else:
+            return job
+        existing = self._jobs.find_one({"_id": job.group_id})
+        return _to_job(existing) if existing is not None else job
+
+    def get_job(
+        self, project_id: str, group_id: str
+    ) -> GroupApprovalJob | None:
+        doc = self._jobs.find_one({"_id": group_id})
+        if doc is None or doc["project_id"] != project_id:
+            return None
+        return _to_job(doc)
+
+    def claim_next_job(
+        self, *, now: datetime, stale_before: datetime
+    ) -> GroupApprovalJob | None:
+        doc = self._jobs.find_one_and_update(
+            {"$or": [
+                {"status": str(GroupApprovalJobStatus.QUEUED)},
+                {"status": str(GroupApprovalJobStatus.RUNNING),
+                 "claimed_at": {"$lte": stale_before}},
+            ]},
+            {"$set": {"status": str(GroupApprovalJobStatus.RUNNING),
+                      "claimed_at": now}},
+            sort=[("queued_at", ASCENDING), ("_id", ASCENDING)],
+            return_document=ReturnDocument.AFTER,
+        )
+        return _to_job(doc) if doc is not None else None
+
+    def finish_job(self, job: GroupApprovalJob) -> bool:
+        result = self._jobs.replace_one(
+            {"_id": job.group_id,
+             "status": str(GroupApprovalJobStatus.RUNNING),
+             "claimed_at": job.claimed_at},
+            _job_doc(job),
+        )
+        return result.matched_count == 1
+
     def purge_project(self, project_id: str) -> None:
         self._approvals.delete_many({"project_id": project_id})
+        self._jobs.delete_many({"project_id": project_id})
 
 
 def _step_doc(step: GroupApprovalStep) -> dict[str, Any]:
@@ -124,5 +189,55 @@ def _to_approval(doc: dict[str, Any]) -> CandidateIdentityGroupApproval:
         ),
         updated_at=(
             _aware(doc["updated_at"]) if doc.get("updated_at") is not None else None
+        ),
+    )
+
+
+def _job_doc(job: GroupApprovalJob) -> dict[str, Any]:
+    result = job.result
+    return {
+        "_id": job.group_id,
+        "project_id": job.project_id,
+        "request_id": job.request_id,
+        "expected_revision": job.expected_revision,
+        "requested_by": job.requested_by,
+        "status": str(job.status),
+        "queued_at": job.queued_at,
+        "claimed_at": job.claimed_at,
+        "finished_at": job.finished_at,
+        "error": job.error,
+        "error_detail": job.error_detail,
+        "result": None if result is None else {
+            "expected_revision": result.expected_revision,
+            "canonical_memory_id": result.canonical_memory_id,
+            "steps": [_step_doc(step) for step in result.steps],
+            "changed": result.changed,
+        },
+    }
+
+
+def _optional_time(value: datetime | None) -> datetime | None:
+    return _aware(value) if value is not None else None
+
+
+def _to_job(doc: dict[str, Any]) -> GroupApprovalJob:
+    raw = doc.get("result")
+    return GroupApprovalJob(
+        group_id=doc["_id"],
+        project_id=doc["project_id"],
+        request_id=doc["request_id"],
+        expected_revision=doc["expected_revision"],
+        requested_by=doc.get("requested_by"),
+        status=GroupApprovalJobStatus(doc["status"]),
+        queued_at=_aware(doc["queued_at"]),
+        claimed_at=_optional_time(doc.get("claimed_at")),
+        finished_at=_optional_time(doc.get("finished_at")),
+        error=doc.get("error"),
+        error_detail=doc.get("error_detail"),
+        result=None if raw is None else GroupApprovalJobResult(
+            expected_revision=raw["expected_revision"],
+            canonical_memory_id=raw.get("canonical_memory_id"),
+            steps=tuple(_to_step(step) for step in raw.get("steps", ())),
+            changed=raw["changed"],
         ),
     )

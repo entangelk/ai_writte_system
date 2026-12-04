@@ -518,6 +518,40 @@ services:
     # strands the job RUNNING until the claim lease stale-reclaims it.
     stop_grace_period: 180s
 
+  identity_group_approval_worker:
+    # 그룹 승인 비동기 잡(2026-12-04 브리프 D1=A). 승인 POST 는 202 로 접수만 하고
+    # 이 워커가 Slice 5 패스(멤버마다 compare judge)를 돈다 — 동기 패스가 LLM
+    # 지연으로 프록시 100초 상한을 넘겨 524 를 냈다. generation_worker 와 분리한
+    # 것은 긴 생성 잡 뒤에 승인이 줄 서지 않게 하려는 것이다(브리프 D1).
+    # 판정은 그룹 canonical 을 직접 대상으로 하므로 임베딩·Chroma·ES 를 쓰지 않는다
+    # — Mongo 와 gateway 만 기다린다(그래서 external override 들에 항목이 없다).
+    image: ai_writte_system-app  # application 과 공유(사유는 application 참조)
+    build:
+      context: .
+      dockerfile: services/application/Dockerfile
+    command: ["python", "scripts/identity_group_approval_worker.py", "--loop"]
+    environment:
+      CORE_SOT_MONGO_URI: "mongodb://mongo:27017/?replicaSet=rs0"
+      CORE_SOT_MONGO_DB: "ai_writing_system"
+      CORE_SOT_MONGO_TRANSACTIONS: "true"
+      LLM_GATEWAY_BASE_URL: "http://gateway:8001"
+      LLM_GATEWAY_MODEL: "${LLAMA_DEFAULT_MODEL:-gemma-local}"
+      LLM_GATEWAY_TIMEOUT_SECONDS: "${LLAMA_TIMEOUT_SECONDS:-120}"
+      # Claim lease: 패스 전체(판정+repair × 남은 멤버)를 덮어야 한다. 판정 1회가
+      # 250초까지 관측됐다(2026-12-04). 짧으면 실행 중인 잡을 다른 claim 이 가로챈다.
+      GROUP_APPROVAL_CLAIM_TIMEOUT_SECONDS: "${GROUP_APPROVAL_CLAIM_TIMEOUT_SECONDS:-900}"
+      GROUP_APPROVAL_WORKER_INTERVAL: "${GROUP_APPROVAL_WORKER_INTERVAL:-3}"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
+    # SIGTERM 은 다음 잡 경계에서 멈춘다. 진행 중인 판정 1회(게이트웨이 타임아웃
+    # 120s)를 끝낼 시간. 그 사이 SIGKILL 되면 잡은 lease 만료 뒤 다시 집힌다 —
+    # step 마다 진행이 저장되므로 applied 멤버는 다시 돌지 않는다.
+    stop_grace_period: 180s
+
   frontend:
     # Product shell SPA (decisions D1=A React+TS+Vite / D2=B separate service
     # locked in SoT v1.6.93; implemented as this service in v1.6.94).

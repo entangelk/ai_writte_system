@@ -988,8 +988,55 @@ def register_analysis(
             "idempotent_replay": result.idempotent_replay,
         }
 
+    def _approval_step_payload(step) -> dict[str, object]:
+        return {
+            "candidate_id": step.candidate_id,
+            "status": step.status.value,
+            "action": step.action,
+            "memory_id": step.memory_id,
+            "version": step.version,
+            "error": step.error,
+        }
+
+    def _group_approval_payload(group_id, job, progress) -> dict[str, object]:
+        # 끝난 잡은 그 패스의 결과 스냅샷을, 진행 중인 잡은 같은 revision 의 진행
+        # 문서를 보여 준다(step 마다 저장되므로 멤버별 진행이 보인다).
+        result = job.result if job is not None else None
+        if result is not None:
+            revision = result.expected_revision
+            canonical = result.canonical_memory_id
+            steps = result.steps
+        elif (job is not None and progress is not None
+              and progress.expected_revision == job.expected_revision):
+            revision = job.expected_revision
+            canonical = progress.canonical_memory_id
+            steps = progress.steps
+        else:
+            revision = job.expected_revision if job is not None else None
+            canonical, steps = None, ()
+        return {
+            "group_id": group_id,
+            "status": job.status.value if job is not None else None,
+            "error": job.error if job is not None else None,
+            "error_detail": job.error_detail if job is not None else None,
+            "expected_revision": revision,
+            "canonical_memory_id": canonical,
+            "steps": [_approval_step_payload(step) for step in steps],
+            "idempotent_replay": (
+                result.changed == 0 if result is not None else None
+            ),
+            "queued_at": (
+                job.queued_at.isoformat() if job is not None else None
+            ),
+            "finished_at": (
+                job.finished_at.isoformat()
+                if job is not None and job.finished_at is not None else None
+            ),
+        }
+
     @app.post(
         "/projects/{project_id}/analysis/review-inbox/groups/{group_id}/approve",
+        status_code=202,
         responses=_owned(_BILLABLE_404_409_JUDGE),
         dependencies=_REQUIRE_PROJECT_OWNER_BILLABLE,
     )
@@ -997,64 +1044,53 @@ def register_analysis(
         project_id: str, group_id: str, request: ApproveGroupRequest,
         current=Depends(require_authenticated_user),
     ) -> dict[str, object]:
-        # 정체성 그룹 Slice 5(그룹 승인, D1=A·D2=A·D3=A·D4=A) — 첫 eligible을
-        # canonical로 승격하고 나머지를 그 canonical로 수렴시킨다. revision이
-        # 멱등 key를 겸한다(불일치 409), 진행 문서가 재시도를 이어간다.
-        # 유료(8.0 B4/B6) — 판정이 남은 멤버만큼 provider를 부르는 fan-out 경로라
-        # compare와 같은 모양으로 시행 dependency를 단다(404·403은 무과금).
+        # 정체성 그룹 Slice 5(그룹 승인, D1=A·D2=A·D3=A·D4=A)의 패스를
+        # **비동기 잡으로 접수**한다(2026-12-04 브리프 D1~D4=A). 동기 패스가 LLM
+        # 지연으로 프록시 100초 상한을 넘겨 524 를 냈기 때문이다. LLM 없이
+        # 판정되는 거부(404·409·503)는 접수 전에 응답하고, 패스·활동 로그·감사
+        # scope·과금은 워커(GroupApprovalJobRunner)가 맡는다. 202 는 요청 경로에서
+        # 과금되지 않는다(Q1-b=A) — 시행 dependency 는 허용 검사(402/429)로 남는다.
         try:
             _require_project_exists(project_id)
         except NotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        # 판정 pair마다 감사 행이 남는다(compare judge 재사용 — 신규 site 아님).
-        # 상관축은 group_id: 이 오케스트레이션에는 잡이 없다.
-        with llm_call_scope(llm_call_audit, project_id=project_id,
-                            correlation_id=group_id) as scope:
-            try:
-                result = await identity_group_review.approve_group(
-                    project_id=project_id, group_id=group_id,
-                    expected_revision=request.expected_revision,
-                )
-            except CandidateIdentityGroupRevisionMismatch as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            except CompareJudgeNotConfigured as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            except (CandidateIdentityGroupNotFoundError, AnalysisNotFound,
-                    NotFound) as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            # 스토리지 실패는 잡지 않는다 — 전역 handler의 503(개별 reject와
-            # 같은 모양). step마다 진행을 저장하므로 재호출이 이어간다.
-            if any(step.error == "InvalidJudgeResult" for step in result.steps):
-                # terminal parse 거부의 재분류(compare endpoint·Slice 2와 같은
-                # 모양) — 마지막 행이 실패한 repair다.
-                scope.reclassify_last_as_parse_error("InvalidJudgeResult")
-        if not result.idempotent_replay:
-            activity.record(
-                project_id=project_id, actor_user_id=current.id,
-                action="identity_group_approved",
-                target_type="candidate_identity_group",
-                target_id=group_id,
-                after=(f"applied={result.applied_count}, "
-                       f"conflict={result.conflict_count}, "
-                       f"skipped={result.skipped_count}"),
+        try:
+            job = identity_group_review.request_approval(
+                project_id=project_id, group_id=group_id,
+                expected_revision=request.expected_revision,
+                requested_by=current.id,
             )
-        return {
-            "group_id": group_id,
-            "expected_revision": result.expected_revision,
-            "canonical_memory_id": result.canonical_memory_id,
-            "steps": [
-                {
-                    "candidate_id": step.candidate_id,
-                    "status": step.status.value,
-                    "action": step.action,
-                    "memory_id": step.memory_id,
-                    "version": step.version,
-                    "error": step.error,
-                }
-                for step in result.steps
-            ],
-            "idempotent_replay": result.idempotent_replay,
-        }
+        except CandidateIdentityGroupRevisionMismatch as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except CompareJudgeNotConfigured as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except (CandidateIdentityGroupNotFoundError, AnalysisNotFound,
+                NotFound) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _, progress = identity_group_review.approval_state(
+            project_id=project_id, group_id=group_id
+        )
+        return _group_approval_payload(group_id, job, progress)
+
+    @app.get(
+        "/projects/{project_id}/analysis/review-inbox/groups/{group_id}/approval",
+        responses=_owned(_ERRORS_404),
+        dependencies=_REQUIRE_PROJECT_OWNER,
+    )
+    async def get_review_inbox_group_approval(
+        project_id: str, group_id: str
+    ) -> dict[str, object]:
+        # 그룹 승인 잡의 조회면(2026-12-04 D2=A) — 키는 group_id 하나다. 접수된
+        # 적 없는 그룹은 404 가 아니라 ``status: null`` 이다(검토함이 그룹마다
+        # 진행 중인 잡을 찾는 읽기라, 없음이 정상값이다).
+        try:
+            _require_project_exists(project_id)
+        except NotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        job, progress = identity_group_review.approval_state(
+            project_id=project_id, group_id=group_id
+        )
+        return _group_approval_payload(group_id, job, progress)
 
     def _gate_finding_payload(finding) -> dict[str, object]:
         return {
