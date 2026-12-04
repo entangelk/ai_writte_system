@@ -636,31 +636,36 @@ describe("WritingPanel — output-length preset (증분 2)", () => {
     ).toBeInTheDocument();
   });
 
-  it("async presets (long) start background generation and skip Gate/loop", async () => {
-    // long is async under 증분 2c: generate returns 202, so neither Gate nor the
-    // revise-and-gate loop runs (1 fetch total). over-strict guard: dropping the
-    // `"job" in produced` early return would call gateWriting (a 2nd fetch) and
-    // crash reading produced.text on the job-ref body.
-    const fetchMock = mockFetch({ status: 202, body: generationJobAccepted });
-    renderPanel();
-    await userEvent.type(screen.getByLabelText("이어쓰기 지시"), "이어서 써줘");
-    await userEvent.selectOptions(screen.getByLabelText("생성 분량"), "long");
-    await userEvent.click(generateButton());
-    await waitFor(() => expect(generateButton()).toBeEnabled());
-    expect(fetchMock).toHaveBeenCalledTimes(1); // generate only — no gate, no loop
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).output_length).toBe("long");
-    expect(
-      screen.getByText(
-        "백그라운드 생성을 시작했습니다. 완료되면 결과 패드에 표시됩니다.",
-      ),
-    ).toBeInTheDocument();
-  });
+  it.each(["short", "medium", "long"])(
+    "%s enqueues prose and waits for the result pad",
+    async (length) => {
+      const onAsyncJobStarted = vi.fn();
+      const accepted = {
+        ...generationJobAccepted,
+        job: { ...generationJobAccepted.job, output_length: length },
+      };
+      const fetchMock = mockFetch({ status: 202, body: accepted });
+      renderPanel({ onAsyncJobStarted });
+      await userEvent.type(screen.getByLabelText("이어쓰기 지시"), "이어서 써줘");
+      await userEvent.selectOptions(screen.getByLabelText("생성 분량"), length);
+      await userEvent.click(generateButton());
+      await waitFor(() => expect(generateButton()).toBeEnabled());
+      expect(onAsyncJobStarted).toHaveBeenCalledWith(accepted.job);
+      expect(fetchMock).toHaveBeenCalledTimes(1); // generate only — no gate, no loop
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).output_length).toBe(length);
+      expect(
+        screen.getByText(
+          "백그라운드 생성을 시작했습니다. 완료되면 결과 패드에 표시됩니다.",
+        ),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("hands the enqueued job to onAsyncJobStarted so the pad can poll it (증분 3)", async () => {
     // The async branch must forward the 202 job reference to the parent, which
     // owns polling + the result pad. under-strict: dropping the callback would
     // leave the background job untracked (result never surfaces). over-strict: a
-    // sync short generate must NOT fire it (asserted in the short test below).
+    // synchronous candidate from an older server does not fire it (asserted in the short test below).
     mockFetch({ status: 202, body: generationJobAccepted });
     const onAsyncJobStarted = vi.fn();
     renderPanel({ onAsyncJobStarted });
@@ -672,7 +677,7 @@ describe("WritingPanel — output-length preset (증분 2)", () => {
   });
 
   it("does not fire onAsyncJobStarted for a synchronous short generate (증분 3)", async () => {
-    // over-strict guard: short is sync (candidate + Gate), never an async job.
+    // Compatibility with a server deployed before the queue migration.
     mockFetch({ body: candidate }, { body: gatePass });
     const onAsyncJobStarted = vi.fn();
     renderPanel({ onAsyncJobStarted });
@@ -683,10 +688,7 @@ describe("WritingPanel — output-length preset (증분 2)", () => {
     expect(onAsyncJobStarted).not.toHaveBeenCalled();
   });
 
-  it("short preset stays synchronous (candidate + Gate, not async)", async () => {
-    // over-strict guard: short must NOT take the async branch. It returns a real
-    // candidate and runs Gate (2 fetches) with no background-started notice.
-    // Flipping short into the async branch would drop this to 1 fetch + notice.
+  it("accepts a synchronous candidate from an older backend", async () => {
     const fetchMock = mockFetch({ body: candidate }, { body: gatePass });
     renderPanel();
     await userEvent.type(screen.getByLabelText("이어쓰기 지시"), "이어서 써줘");

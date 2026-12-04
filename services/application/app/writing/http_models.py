@@ -271,7 +271,7 @@ class WritingAcceptAnalysisPartial(BaseModel):
 
 class WritingGenerationJobAcceptedPayload(BaseModel):
     # 202 Accepted body returned by POST .../writing/generate for an async preset
-    # (medium/long). Mirrors the Analysis create_job envelope shape
+    # generation. Mirrors the Analysis create_job envelope shape
     # (``{"job": ..., "idempotent_replay": bool}``). Returned via JSONResponse so it
     # bypasses response_model validation; this model is responses={} documentation
     # only, and the exact-key regression is its runtime lock (same pattern as the
@@ -328,18 +328,4 @@ ACCEPT_RESPONSES: dict[int | str, dict] = {
     502: {"model": Union[WritingAcceptAnalysisPartial, ErrorDetailResponse]},
     503: _ACCEPT_503,
     504: _DETAIL_ONLY,
-}
-
-# Async generate (async-pad D5=A, v1.7.27 = 증분 2c): medium/long presets are
-# enqueued for background worker execution and the endpoint returns 202 Accepted
-# with the job reference instead of blocking on a candidate. 200 stays the
-# synchronous short-preset candidate (response_model=WritingCandidatePayload); 202
-# is the divergent success arm, documented here via the established responses={}
-# mechanism (same shape as REVISE_AND_GATE_RESPONSES / ACCEPT_RESPONSES).
-GENERATE_ASYNC_RESPONSES: dict[int | str, dict] = {
-    202: {
-        "model": WritingGenerationJobAcceptedPayload,
-        "description": "Async preset accepted — the generation job was enqueued "
-                       "for background execution; poll GET .../generation-jobs/{job_id}.",
-    },
 }

@@ -38,11 +38,7 @@ class WritingTaskType(StrEnum):
 
 
 class OutputLength(StrEnum):
-    # 문체/분량 슬라이스 증분 2 (D3=A). The client picks a symbolic preset in the
-    # writer's language; the SERVER owns the preset→output-token mapping so the
-    # wire contract stays invariant to model swaps. Distinct from the request's
-    # ``max_tokens`` (the input ContextPackage budget). Legacy clients omit the
-    # field → ``short`` (the current single-value default).
+    # Requested prose length and result-pad label. The output ceiling is shared.
     SHORT = "short"
     MEDIUM = "medium"
     LONG = "long"
@@ -200,6 +196,7 @@ class WritingRequest:
     next_unit: NextUnit | None = None
     # revise_text 의 고칠 원문(선택 구간 또는 장면 전체). continue_scene 은 비운다.
     target_text: str = ""
+    output_length: OutputLength | None = None
 
 
 @dataclass(frozen=True, slots=True)

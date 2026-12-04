@@ -96,9 +96,8 @@ class WritingService:
         package: ContextPackage,
         max_output_tokens: int | None = None,
     ) -> WritingCandidate:
-        # ``max_output_tokens`` is the resolved output-length preset (증분 2 D3);
-        # the HTTP layer owns the preset→token mapping and passes the value here.
-        # None keeps the service's construction-time default (direct callers/tests).
+        # Queued work carries the output ceiling saved at submission or retry.
+        # Direct callers use the service's construction-time default.
         self._validate(request, package)
         revising = request.task_type is WritingTaskType.REVISE_TEXT
         try:

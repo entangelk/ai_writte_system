@@ -14,7 +14,11 @@ from services.application.app.context_search.models import (
     ContextItem,
     ContextPackage,
 )
-from services.application.app.writing.models import WritingRequest, WritingTaskType
+from services.application.app.writing.models import (
+    OutputLength,
+    WritingRequest,
+    WritingTaskType,
+)
 from services.llm_gateway.app.payload import ChatCompletionRequest, ChatMessage
 from services.application.app.analysis.prompt_templates import PromptTemplate
 
@@ -141,6 +145,13 @@ def _format_items(
     )
 
 
+_OUTPUT_LENGTH_GUIDANCE = {
+    OutputLength.SHORT: "Keep the continuation brief and focused on the immediate beat.",
+    OutputLength.MEDIUM: "Write a developed continuation, leaving room for the scene to continue.",
+    OutputLength.LONG: "Write a complete scene-length passage that follows the author's direction.",
+}
+
+
 def build_writing_request(
     *,
     request: WritingRequest,
@@ -179,6 +190,10 @@ def build_writing_request(
             temperature=temperature,
             thinking=False,
         )
+    if request.output_length is not None:
+        parts.extend((
+            "", "[LENGTH GUIDANCE]", _OUTPUT_LENGTH_GUIDANCE[request.output_length],
+        ))
     if request.draft_excerpt:
         parts += ["", "[CURRENT DRAFT EXCERPT]", request.draft_excerpt]
     parts += [

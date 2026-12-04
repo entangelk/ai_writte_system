@@ -147,10 +147,8 @@ export type WritingGenerateRequest = components["schemas"]["WritingGenerateReque
 export type WritingCandidate = components["schemas"]["WritingCandidatePayload"];
 export type WritingContextBudget =
   components["schemas"]["WritingContextBudgetPayload"];
-// 증분 2c (D5=A): medium/long presets return a 202 job reference instead of a
-// candidate. generateWriting therefore returns the union; callers narrow with
-// `"job" in produced`. The worker appends the result to scratch (increment 3's
-// pad polls GET .../generation-jobs/{job_id} and re-reads scratch).
+// Current servers queue every generation. During deployment an older server
+// may still answer with a synchronous candidate.
 export type WritingGenerationJob =
   components["schemas"]["WritingGenerationJobPayload"];
 export type WritingGenerationJobAccepted =
@@ -779,7 +777,7 @@ export function generateWriting(
   });
 }
 
-// 증분 3 (D6): the result pad polls this to learn when a medium/long async
+// 증분 3 (D6): the result pad polls this to learn when a background
 // generation finishes (or fails), then re-reads the scratch list to surface the
 // result. Read-only status; 404 covers both unknown job and wrong project.
 export function getGenerationJob(
@@ -1015,7 +1013,7 @@ export function discardWritingScratchItem(
   );
 }
 
-// K-4 (프론트 글자수 표시·경고): R-a 유도 예산을 per-preset(short/medium/long) 토큰으로
+// K-4 (프론트 글자수 표시·경고): R-a 유도 예산을 기존 short/medium/long 키로
 // 받아 카운터의 경고 기준으로 쓴다 — 고정 상수(8192)가 아니라 배포·출력 프리셋을 따라간다.
 export function getWritingContextBudget(
   projectId: string,

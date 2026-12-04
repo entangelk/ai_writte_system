@@ -3364,6 +3364,14 @@ class WritingErrorContractDeclarationTest(unittest.TestCase):
             with self.subTest(path=path, method=method):
                 self.assertEqual(self._declared(path, method), expected)
 
+    def test_generate_documents_only_the_queued_success_response(self):
+        path = "/projects/{project_id}/writing/generate"
+        responses = self.spec["paths"][path]["post"]["responses"]
+        self.assertNotIn("200", responses)
+        self.assertEqual(self._schema(path, "post", "202"), {
+            "$ref": "#/components/schemas/WritingGenerationJobAcceptedPayload",
+        })
+
     def test_the_whole_writing_track_is_declared(self):
         undeclared = {
             (path, method)
@@ -3445,14 +3453,14 @@ class WritingErrorBodyExactKeyTest(unittest.TestCase):
         )
 
     def test_503_config_body(self):
-        # No writing service configured — the collaborator face.
+        # No report service configured — the collaborator face.
         client = TestClient(create_app())
         project = client.post("/projects", json={"name": "Novel"}).json()
         self._assert_detail_only(
             client.post(
-                f"/projects/{project['id']}/writing/generate",
+                f"/projects/{project['id']}/writing/report",
                 json={"request_id": "wr1", "task_type": "continue_scene",
-                      "instruction": "이어서 써줘"},
+                      "instruction": "이어서 써줘", "candidate_text": "문이 열렸다."},
             ),
             503,
         )

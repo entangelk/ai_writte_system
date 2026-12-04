@@ -63,13 +63,12 @@ from services.application.app.writing.generation_job import (
 )
 from services.application.app.writing.http_models import (
     ACCEPT_RESPONSES,
-    GENERATE_ASYNC_RESPONSES,
     REVISE_AND_GATE_RESPONSES,
     WritingAcceptResponse,
-    WritingCandidatePayload,
     WritingContextBudgetPayload,
     WritingGatePayload,
     WritingDraftStatePayload,
+    WritingGenerationJobAcceptedPayload,
     WritingGenerationJobPayload,
     WritingReviseGateResponse,
 )
@@ -113,11 +112,7 @@ from services.application.app.writing.revise_gate import (
 from services.application.app.retry_policy import (
     RetryCooldownActive,
 )
-from services.application.app.writing.service import WritingError
-from services.llm_gateway.app.errors import (
-    ProviderError,
-    ProviderErrorCode,
-)
+from services.llm_gateway.app.errors import ProviderError
 from ..api.dependencies import (
     _REQUIRE_PROJECT_OWNER,
     _REQUIRE_PROJECT_OWNER_BILLABLE,
@@ -145,17 +140,15 @@ from ..api.models import (
     WritingReportRequest,
     WritingReviseRequest,
     _WRITING_CONTINUE_SCENE_NEEDS,
-    _writing_output_length_tokens,
 )
 from ..api.payloads import _analysis_job_payload
-from ..env import _env_bool, draft_raw_text_max_chars
+from ..env import _env_bool, writing_generation_max_output_tokens
 
 
 def register_writing(
     app,
     *,
     core_sot,
-    writing,
     writing_gate,
     writing_report,
     writing_revision,
@@ -204,7 +197,7 @@ def register_writing(
         # Async generation job status (async-pad D5=A, v1.7.27 = 증분 2c). Used by
         # GET .../writing/generation-jobs/{job_id} (validated through
         # WritingGenerationJobPayload) and nested under ``job`` in the 202 envelope
-        # the generate endpoint returns for medium/long presets. The terminal
+        # the generate endpoint returns for all lengths. The terminal
         # fields (result_scratch_id / failure_reason / failure_detail) are None
         # until the worker reaches a terminal state.
         return {
@@ -310,16 +303,14 @@ def register_writing(
         return {"title": next_unit.title, "goal": next_unit.goal}
 
     @app.post("/projects/{project_id}/writing/generate",
-              response_model=WritingCandidatePayload,
-              responses=_owned({**GENERATE_ASYNC_RESPONSES,
-                                **_BILLABLE_400_404_502_504_CONFIG}),
+              status_code=202,
+              response_model=WritingGenerationJobAcceptedPayload,
+              response_description="Generation queued. Poll the returned job for status.",
+              responses=_owned(_BILLABLE_400_404_502_504_CONFIG),
               dependencies=_REQUIRE_PROJECT_OWNER_BILLABLE)
     async def writing_generate_endpoint(
         project_id: str, body: WritingGenerateRequest, request: Request
     ) -> dict[str, object]:
-        # Phase 5.1: continue_scene generation. The intended flow is
-        # context request → ContextPackage → Writing AI (핵심 흐름), so the
-        # endpoint builds the package via context search, then generates.
         try:
             _require_project_exists(project_id)
             task_type = WritingTaskType(body.task_type)
@@ -332,6 +323,8 @@ def register_writing(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not body.instruction.strip():
+            raise HTTPException(status_code=400, detail="instruction is required")
         if intent is WritingIntent.APPEND_CURRENT and next_unit is not None:
             raise HTTPException(
                 status_code=400, detail="append_current must not carry next_unit"
@@ -373,25 +366,6 @@ def register_writing(
                     status_code=400,
                     detail="next_unit.goal must be a nonblank string or null",
                 )
-            # 오너 정책(2026-12-02): 다음 장면이 이미 있으면 이전 장면에서 다음
-            # 장면을 만들지 않는다. 유료 생성 **앞에서** 막는다 — 워커가 성공 뒤에
-            # 다시 확인하지만(그 사이 생긴 장면), 거기서는 이미 과금된 뒤다.
-            if body.current_position is not None:
-                try:
-                    next_exists = core_sot.has_next_scene(
-                        project_id=project_id,
-                        draft_id=body.current_position.draft_id,
-                    )
-                except NotFound as exc:
-                    raise HTTPException(status_code=404, detail=str(exc)) from exc
-                except DraftOrderIntegrityError as exc:
-                    raise HTTPException(status_code=503, detail=str(exc)) from exc
-                if next_exists:
-                    raise HTTPException(
-                        status_code=409, detail="next scene already exists"
-                    )
-        # 증분 2 (D3=A): resolve the output-length preset to a token cap. The server
-        # owns the mapping; an unknown preset is a 400 (same shape as task_type).
         try:
             output_length = OutputLength(body.output_length)
         except ValueError as exc:
@@ -399,183 +373,58 @@ def register_writing(
                 status_code=400,
                 detail=f"unsupported output_length: {body.output_length}",
             ) from exc
-        if revising:
-            # 글 수정은 원문 길이와 무관하게 가장 큰 프리셋을 쓴다(요청값 무시, 오너
-            # 2026-12-03). 원문 길이로 고르던 때 1237자 원문이 short(1024)를 받았고,
-            # 생각 모델(gemini-3.8-flash)이 상한을 생각에 써 보이는 출력 39토큰에서
-            # finish_reason=length 로 잘렸다.
-            output_length = OutputLength.LONG
-        output_tokens = _writing_output_length_tokens()[output_length]
-        if revising:
-            # 장면 전체 수정안은 원고 상한(8000자 ≈ 4,706 tok)까지 온다 — long(4096)으로는
-            # 생각 토큰 없이도 잘린다. 상한 글자수만큼의 토큰(1.7자/tok 라 본문의 ~1.7배)을
-            # 바닥으로 둬 생각 여유를 남긴다(오너 2026-12-03, 원고 상한 8000 과 함께).
-            output_tokens = max(output_tokens, draft_raw_text_max_chars())
-        # 증분 2c (D5=A): medium/long presets are too slow to block the request, so
-        # enqueue a background generation job and return 202 Accepted immediately
-        # (the worker claims and runs it, appending the result to scratch). short
-        # (1024) stays fully synchronous below. The pad is keyed per-draft, so an
-        # async preset without current_position has nowhere to display → 400 (short
-        # still allows a positionless request, as today). The endpoint does not
-        # touch writing/context_search/scratch here — that is the worker's job, so
-        # the sync-only 503 checks below are not consulted for async.
-        # 현재 글 수정은 분량과 무관하게 **항상 비동기**다(오너 2026-12-02). 배포에서
-        # 짧은 원문의 동기 수정이 planner+생성 합계 100초를 넘겨 프록시(Cloudflare)가
-        # 524 로 끊었다 — 상류 모델 지연은 9월부터 60~140초다. 출력 상한은 위에서
-        # 원문 길이로 고른 프리셋 그대로다(짧은 원문은 short 상한으로 job 이 돈다).
-        if revising or output_length in (OutputLength.MEDIUM, OutputLength.LONG):
-            if body.current_position is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail="current_position is required for async presets "
-                           "(output_length medium/long)",
+        position = body.current_position
+        if position is None:
+            raise HTTPException(
+                status_code=400, detail="current_position is required for generation"
+            )
+        if intent is WritingIntent.START_NEXT_UNIT:
+            # Reject an existing next scene before the worker incurs a model call.
+            try:
+                next_exists = core_sot.has_next_scene(
+                    project_id=project_id, draft_id=position.draft_id,
                 )
-            # Slice 8.3 Q8=C (오너 2026-08-04): 202 로 잠금이 냉각으로 넘어간 뒤의
-            # 재클릭은 **새 uuid → 새 job → 2회 과금**이 되는 가장 비싼 실수 중복이다.
-            # 잠금과 같은 통로(429 + 확인 헤더)로 상태 축을 한 번 더 막는다 —
-            # 새 저장소도 새 수명도 만들지 않고 이미 있는 조회 하나를 쓴다.
-            if not quota_confirmed(request) and (
-                writing_generation_jobs.has_other_active_for_draft(
-                    project_id=project_id,
-                    draft_id=body.current_position.draft_id,
-                    request_id=body.request_id,
-                )
-            ):
-                raise HTTPException(
-                    status_code=429,
-                    detail="a generation for this draft is still in progress; "
-                           "confirm to start another",
-                )
-            result = writing_generation_jobs.enqueue(
+            except NotFound as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except DraftOrderIntegrityError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            if next_exists:
+                raise HTTPException(status_code=409, detail="next scene already exists")
+        if not quota_confirmed(request) and (
+            writing_generation_jobs.has_other_active_for_draft(
                 project_id=project_id,
-                draft_id=body.current_position.draft_id,
+                draft_id=position.draft_id,
                 request_id=body.request_id,
-                # Q1-b=A: 워커가 성공 시 원장에 쓰려면 이 job 이 누구 것인지 알아야
-                # 한다. 요청 경로는 202 를 과금하지 않는다.
-                user_id=quota_charge(request).user_id,
-                task_type=task_type.value,
-                instruction=body.instruction,
-                draft_excerpt=body.draft_excerpt,
-                query=body.query,
-                output_length=output_length.value,
-                max_output_tokens=output_tokens,
-                max_tokens=body.max_tokens,
-                version_id=body.current_position.version_id,
-                intent=intent.value,
-                next_unit=_next_unit_payload(next_unit),
-                target_text=body.target_text,
-                target_start=body.target_start,
             )
-            return JSONResponse(
-                status_code=202,
-                content={
-                    "job": _writing_generation_job_payload(result.job),
-                    "idempotent_replay": result.idempotent_replay,
-                },
-            )
-        if writing is None:
+        ):
             raise HTTPException(
-                status_code=503, detail="writing service is not configured"
+                status_code=429,
+                detail="a generation for this draft is still in progress; "
+                       "confirm to start another",
             )
-        if context_search is None:
-            raise HTTPException(
-                status_code=503, detail="context search service is not configured"
-            )
-        position = (
-            CurrentPosition(
-                draft_id=body.current_position.draft_id,
-                version_id=body.current_position.version_id,
-            )
-            if body.current_position is not None
-            else None
-        )
-        search_request = ContextSearchRequest(
+        result = writing_generation_jobs.enqueue(
             project_id=project_id,
-            purpose=ContextSearchPurpose.WRITING_CONTEXT,
-            needs=_WRITING_CONTINUE_SCENE_NEEDS,
-            query=body.query or body.instruction,
-            current_position=position,
-            # R-a: 생성은 이 패키지로 끝나지 않는다 — 같은 패키지가 곧바로 self-report에
-            # 실리고 그쪽이 더 무겁다(출력 상한 6144 + 후보 산문). 후보는 아직 없지만
-            # **상한은 출력 프리셋**이므로 그 값으로 창에 맞춰 줄인다.
-            context_budget=ContextBudget(max_tokens=await derive_context_budget(
-                requested_tokens=body.max_tokens,
-                capabilities=model_capabilities,
-                report_output_cap=report_output_cap,
-                report_system_template=REPORT_SYSTEM_TEMPLATE,
-                candidate_tokens_upper_bound=output_tokens,
-            )),
+            draft_id=position.draft_id,
+            request_id=body.request_id,
+            # The worker settles successful generation. Enqueueing is free.
+            user_id=quota_charge(request).user_id,
+            task_type=task_type.value,
+            instruction=body.instruction,
+            draft_excerpt=body.draft_excerpt,
+            query=body.query,
+            output_length=OutputLength.LONG.value if revising else output_length.value,
+            max_output_tokens=writing_generation_max_output_tokens(),
+            max_tokens=body.max_tokens,
+            version_id=position.version_id,
+            intent=intent.value,
+            next_unit=_next_unit_payload(next_unit),
+            target_text=body.target_text,
+            target_start=body.target_start,
         )
-        # Observability seam C (증분 C): this one request makes up to three
-        # provider calls under three different sites — the query planner, the
-        # generation itself, and the self-report when a reporter is configured.
-        with llm_call_scope(llm_call_audit, project_id=project_id,
-                            correlation_id=body.request_id) as scope:
-            try:
-                package = await context_search.build_context_package(search_request)
-                candidate = await writing.generate(
-                    request=WritingRequest(
-                        request_id=body.request_id,
-                        project_id=project_id,
-                        task_type=task_type,
-                        instruction=body.instruction,
-                        draft_excerpt=body.draft_excerpt,
-                        intent=intent,
-                        next_unit=next_unit,
-                        target_text=body.target_text or "",
-                    ),
-                    package=package,
-                    max_output_tokens=output_tokens,
-                )
-            except WritingError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except InvalidCandidateReport as exc:
-                # The reporter answered and its JSON was rejected — the report
-                # call is the last one made, so this marks that row (D4).
-                scope.reclassify_last_as_parse_error(type(exc).__name__)
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
-            except InvalidContextSearchRequest as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except ContextSearchBudgetExceeded as exc:
-                raise HTTPException(status_code=504, detail=str(exc)) from exc
-            except ContextSearchFailed as exc:
-                reclassify_planner_parse_error(scope, exc)
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"{exc.error_type.value}: {exc.detail}",
-                ) from exc
-            except ProviderError as exc:
-                # 창 가드 거부만 4xx로 갈라진다(K-3, 오너 2026-07-30) — 상류 장애가 아니라
-                # 요청이 창을 넘은 것이고, 같은 요청의 재시도는 반드시 같은 실패다.
-                # **주의(기존 불일치, 이 슬라이스가 만든 것 아님)**: 이 endpoint는 TIMEOUT도
-                # 502로 내는데 gate/revise/report는 504로 낸다. 그 정렬은 별도 판단이라
-                # 여기서 바꾸지 않았다(추적 부채).
-                if exc.code is ProviderErrorCode.CONTEXT_WINDOW_EXCEEDED:
-                    raise HTTPException(status_code=400, detail=str(exc)) from exc
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
-        # Safety net (brief D0=B): persist the just-generated candidate to the
-        # recovery store so a refresh/navigation before accept doesn't lose it.
-        # Keyed by the draft being continued; skipped when there's no draft key.
-        # Best-effort — a scratch failure must never fail generation.
-        if body.current_position is not None:
-            try:
-                writing_scratch.save(
-                    project_id=project_id,
-                    draft_id=body.current_position.draft_id,
-                    request_id=body.request_id,
-                    task_type=candidate.task_type.value,
-                    output_type=candidate.output_type.value,
-                    instruction=body.instruction,
-                    candidate_text=candidate.text,
-                    intent=intent.value,
-                    next_unit=_next_unit_payload(next_unit),
-                    version_id=body.current_position.version_id,
-                    target_text=body.target_text,
-                    target_start=body.target_start,
-                )
-            except Exception:  # noqa: BLE001 — safety net never blocks generate
-                pass
-        return _writing_candidate_payload(candidate)
+        return {
+            "job": _writing_generation_job_payload(result.job),
+            "idempotent_replay": result.idempotent_replay,
+        }
 
     @app.get("/projects/{project_id}/writing/draft-state",
              response_model=WritingDraftStatePayload,
@@ -617,7 +466,7 @@ def register_writing(
         project_id: str, job_id: str,
     ) -> dict[str, object]:
         # 증분 2c (D5=A): status read for an async generation job — the pad (증분 3)
-        # polls this to learn when a medium/long generation finishes, then re-reads
+        # polls this to learn when a background generation finishes, then re-reads
         # the scratch list to display the result. 404 covers both "no such job" and
         # "job exists but belongs to another project" (project-scoped isolation).
         try:
@@ -636,30 +485,21 @@ def register_writing(
              responses=_owned(_ERRORS_404),
              dependencies=_REQUIRE_PROJECT_OWNER)
     async def get_writing_context_budget(project_id: str) -> dict[str, object]:
-        # K-4 (프론트 글자수 표시·경고): R-a 유도 예산을 프론트에 노출해 카운터의 경고 기준을
-        # 정확히 맞춘다 — 고정 상수(8192)는 R-a 이후 실제 예산(베타 ≈5407)과 어긋나 경고를
-        # 거짓으로 만든다. 출력 프리셋마다 derive(후보 상한 = 해당 프리셋 출력 상한).
         try:
             _require_project_exists(project_id)
         except NotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        presets = _writing_output_length_tokens()
-
-        async def _derive(upper_bound: int) -> int:
-            return await derive_context_budget(
-                requested_tokens=DEFAULT_CONTEXT_BUDGET_TOKENS,
-                capabilities=model_capabilities,
-                report_output_cap=report_output_cap,
-                report_system_template=REPORT_SYSTEM_TEMPLATE,
-                candidate_tokens_upper_bound=upper_bound,
-            )
-
+        context_tokens = await derive_context_budget(
+            requested_tokens=DEFAULT_CONTEXT_BUDGET_TOKENS,
+            capabilities=model_capabilities,
+            report_output_cap=report_output_cap,
+            report_system_template=REPORT_SYSTEM_TEMPLATE,
+            candidate_tokens_upper_bound=writing_generation_max_output_tokens(),
+        )
         return {
             "project_id": project_id,
             "context_budget_tokens": {
-                "short": await _derive(presets[OutputLength.SHORT]),
-                "medium": await _derive(presets[OutputLength.MEDIUM]),
-                "long": await _derive(presets[OutputLength.LONG]),
+                length.value: context_tokens for length in OutputLength
             },
         }
 
@@ -689,7 +529,9 @@ def register_writing(
                 status_code=404, detail="generation job not found"
             )
         try:
-            job = writing_generation_jobs.mark_pending_for_retry(job)
+            job = writing_generation_jobs.mark_pending_for_retry(
+                job, max_output_tokens=writing_generation_max_output_tokens(),
+            )
         except InvalidGenerationJobStateTransition as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except RetryCooldownActive as exc:

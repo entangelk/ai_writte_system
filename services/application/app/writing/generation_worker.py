@@ -52,6 +52,7 @@ from services.application.app.observability.llm_call_scope import (
 )
 from services.application.app.writing.models import (
     NextUnit,
+    OutputLength,
     WritingIntent,
     WritingRequest,
     WritingTaskType,
@@ -81,8 +82,7 @@ class GenerationCollaborators:
     # Observability seam C (증분 C, owner decision 2026-07-26 D3). The worker is
     # the one path outside a request that may still open an ``llm_call_scope``:
     # it holds a real ``project_id``/``request_id`` from the claimed job, so
-    # nothing has to be guessed. Without it the medium/long presets — the
-    # expensive generations — would be the only ones missing from the KPI.
+    # which ties the background generation's calls to the accepted request.
     # Optional so hand-assembled test collaborators stay valid; None simply
     # records nothing.
     llm_call_audit: LlmCallAuditService | None = None
@@ -162,7 +162,7 @@ async def execute_generation_job(
                     ),
                     report_output_cap=c.report_output_cap or 0,
                     report_system_template=REPORT_SYSTEM_TEMPLATE,
-                    # 후보는 아직 없다 — 상한은 이 job이 요청한 출력 프리셋이다.
+                    # Use the output ceiling saved with this job.
                     candidate_tokens_upper_bound=job.max_output_tokens,
                 )),
             )
@@ -182,6 +182,7 @@ async def execute_generation_job(
                         if job.next_unit is not None else None
                     ),
                     target_text=job.target_text or "",
+                    output_length=OutputLength(job.output_length),
                 ),
                 package=package,
                 max_output_tokens=job.max_output_tokens,

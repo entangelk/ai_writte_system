@@ -35,6 +35,14 @@ from services.application.app.core_sot.service import (
     CoreSotService,
     InMemoryCoreSotRepository,
 )
+from services.application.app.writing.generation_worker import (
+    GenerationCollaborators,
+    execute_generation_job,
+)
+from services.application.app.writing.scratch import (
+    InMemoryWritingScratchRepository,
+    WritingScratchService,
+)
 from services.application.app.indexing.models import IndexPointer
 from services.application.app.main import (
     WRITING_REPORT_DEFAULT_MAX_TOKENS,
@@ -45,7 +53,6 @@ from services.application.app.api.models import (
     DEFAULT_CONTEXT_BUDGET_TOKENS,
     WritingGenerateRequest,
     WritingReviseRequest,
-    _writing_output_length_tokens,
 )
 from services.application.app.analysis.prompt_templates import (
     InMemoryPromptTemplateRepository,
@@ -57,7 +64,6 @@ from services.application.app.writing.models import (
     ContextPointer,
     MemoryHintType,
     NewMemoryHint,
-    OutputLength,
     RiskNote,
     RiskNoteType,
     RiskSeverity,
@@ -417,12 +423,9 @@ class _NoWriteCoreSotService(CoreSotService):
 
 
 def _http(provider=None, *, package=None, with_context=True, context_error=None,
-          reporter=None, report_service=None, core_service=None,
+          report_service=None, core_service=None,
           writing_generation_job_service=None):
     core_sot = core_service or CoreSotService(InMemoryCoreSotRepository())
-    writing_service = (
-        _service(provider, reporter=reporter) if provider is not None else None
-    )
     context = (
         _FakeContextSearch(
             package if package is not None else _package(),
@@ -432,7 +435,6 @@ def _http(provider=None, *, package=None, with_context=True, context_error=None,
     )
     app = create_app(
         service=core_sot,
-        writing_service=writing_service,
         writing_report_service=report_service,
         context_search_service=context,
         writing_generation_job_service=writing_generation_job_service,
@@ -443,77 +445,37 @@ def _http(provider=None, *, package=None, with_context=True, context_error=None,
 
 
 class WritingGenerateApiTest(unittest.TestCase):
-    def test_generate_returns_candidate(self):
-        # under-strict (rows 2/9): orchestration context_search → generate → 200.
+    def test_generate_reaches_the_worker_and_provider(self):
+        # Enqueue before running the provider, then use the persisted output
+        # ceiling and write a recoverable result for the correct draft.
+        provider = _FakeProvider(content="이어진 장면.")
+        jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
         client, project_id, context = _http(
-            _FakeProvider(content="이어진 장면."),
-            package=_package(),
+            provider, package=_package(), writing_generation_job_service=jobs,
         )
         response = client.post(
             f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘.",
-                  "draft_excerpt": "그는 문을 열었다."},
+            json={
+                "request_id": "wr1", "instruction": "이어서 써줘.",
+                "draft_excerpt": "그는 문을 열었다.",
+                "current_position": {"draft_id": "d1", "version_id": "v1"},
+            },
         )
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["text"], "이어진 장면.")
-        self.assertEqual(body["status"], "candidate")
-        self.assertEqual(body["output_type"], "draft_patch")
-        self.assertEqual(body["project_id"], project_id)
-        # the context search ran for this project with the instruction as query
+        self.assertEqual(response.status_code, 202)
+        self.assertIsNone(provider.last_request)
+        scratch = WritingScratchService(InMemoryWritingScratchRepository())
+        result = _run(execute_generation_job(jobs.claim_next(), GenerationCollaborators(
+            context_search=context, writing=_service(provider), scratch=scratch,
+            jobs=jobs, needs=(),
+        )))
+        self.assertEqual(result.status, WritingGenerationJobStatus.SUCCEEDED)
+        self.assertEqual(provider.last_request.max_tokens, 15_000)
+        self.assertIn("focused on the immediate beat", provider.last_request.messages[-1].content)
         self.assertEqual(context.last_request.project_id, project_id)
         self.assertEqual(context.last_request.query, "이어서 써줘.")
-
-    def test_generate_enriches_candidate_report_in_http_response(self):
-        # v1.6.71 후속 보강 (B1): a wired reporter enriches the candidate and the
-        # HTTP response surfaces the four report fields under the PUBLIC schema
-        # key `type` — the internal dataclass names (claim_type/hint_type/risk_type)
-        # must not leak. Mutating the HTTP serializer to emit the internal name
-        # re-fails this test.
-        reporter = _FakeReporter()
-        client, project_id, _ = _http(
-            _FakeProvider(content="이어진 장면."),
-            package=_package(),
-            reporter=reporter,
-        )
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘."},
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(reporter.calls, 1)
-        body = response.json()
-        self.assertEqual(body["self_reported_constraints"], ["제한 시점"])
-        claim = body["candidate_claims"][0]
-        self.assertEqual(claim["type"], "narrative_event")
-        self.assertNotIn("claim_type", claim)
-        # Stable-pointer brief D3=A: the claim's evidence pointers reach the HTTP
-        # wire as the exact 4-field object, project_id excluded (D1=A).
-        self.assertEqual(claim["related_context_pointers"], [
-            {"collection": "source_blocks", "document_id": "b1",
-             "version_id": "ver1", "content_hash": "hash1"}])
-        hint = body["new_memory_hints"][0]
-        self.assertEqual(hint["type"], "event")
-        self.assertNotIn("hint_type", hint)
-        risk = body["risk_notes"][0]
-        self.assertEqual(risk["type"], "pov")
-        self.assertNotIn("risk_type", risk)
-
-    def test_writing_not_configured_returns_503(self):
-        client, project_id, _ = _http(provider=None, with_context=True)
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "x"},
-        )
-        self.assertEqual(response.status_code, 503)
-
-    def test_context_search_not_configured_returns_503(self):
-        client, project_id, _ = _http(_FakeProvider(), with_context=False)
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "x"},
-        )
-        self.assertEqual(response.status_code, 503)
+        item, = scratch.list_for_draft(project_id, "d1")
+        self.assertEqual(item.candidate_text, "이어진 장면.")
+        self.assertEqual(item.id, result.result_scratch_id)
 
     def test_start_next_intent_binding_rejects_invalid_pairs_before_provider(self):
         cases = (
@@ -579,143 +541,40 @@ class WritingGenerateApiTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
-    def test_provider_error_returns_502(self):
-        client, project_id, _ = _http(_FakeProvider(error=ProviderError(
-            code=ProviderErrorCode.TIMEOUT, message="timeout",
-            retryable=True, provider="llm_gateway",
-        )))
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘."},
-        )
-        self.assertEqual(response.status_code, 502)
-
-    def test_context_window_guard_rejection_returns_400_not_502(self):
-        """K-3 창 가드 거부는 **4xx**다(오너 2026-07-30).
-
-        under-strict: 502로 새면 클라이언트에게 "상류 장애 → 재시도해 보라"로 보이는데
-        이 실패는 결정적이다(입력을 줄여야 한다). over-strict: 위 셀이 다른 provider
-        실패가 400으로 새지 않는 것을 함께 잠근다.
-
-        detail이 수치를 실어 나르는 것이 오너 결정의 "경고" 절반이다 — 상태코드는 기계용,
-        detail은 사람용이라는 H3 계약대로 문자열 분기는 하지 않는다.
-        """
-        client, project_id, _ = _http(_FakeProvider(error=ProviderError(
-            code=ProviderErrorCode.CONTEXT_WINDOW_EXCEEDED,
-            message="context window exceeded before the call: input 11905 + "
-                    "output cap 6144 = 18049 > window 16384",
-            retryable=False, provider="llm_gateway",
-        )))
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘."},
-        )
-        self.assertEqual(response.status_code, 400)
-        for number in ("11905", "6144", "16384"):
-            self.assertIn(number, response.json()["detail"])
-
-    def test_context_search_budget_exceeded_returns_504(self):
-        # the context-search leg of the orchestration: budget exhaustion → 504.
-        client, project_id, _ = _http(
-            _FakeProvider(),
-            context_error=ContextSearchBudgetExceeded("budget exhausted"),
-        )
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘."},
-        )
-        self.assertEqual(response.status_code, 504)
-
-    def test_context_search_failure_returns_502(self):
-        # the context-search leg failing (e.g. planner LLM) → 502, distinct from
-        # the writing provider fault path.
-        client, project_id, _ = _http(
-            _FakeProvider(),
-            context_error=ContextSearchFailed(
-                ContextSearchErrorType.LLM_ERROR, "planner failed"
-            ),
-        )
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘."},
-        )
-        self.assertEqual(response.status_code, 502)
 
 
-class WritingOutputLengthPresetTest(unittest.TestCase):
-    """증분 2 (D3=A): the output-length preset maps to output tokens server-side.
+class WritingGenerationBudgetTest(unittest.TestCase):
+    """All labels use one output cap and preserve the input context budget."""
 
-    Boundary matrix — the request field `output_length` selects the output token
-    cap the generation runs with, and the SERVER owns the mapping:
-      - default (field omitted)   → short → 1024  (backward compat, pre-slice value)
-      - short/medium/long         → 1024/2048/4096 (confirmed defaults)
-      - unknown value             → 400 (never a silent default; model not reached)
-      - env override / short base → the mapped value changes
-      - value < 1 / non-int env   → app startup fails loudly
-    The preset governs OUTPUT tokens only; `max_tokens` (the input ContextPackage
-    budget) is a separate axis the preset must not move (over-strict guard). And
-    `long` (4096, ~91s) exceeds WRITING_LOOP_MAX_WALL_CLOCK_MS, so the preset is a
-    generate-only knob and must not exist on the revise-and-gate loop request.
-    """
-
-    def _generated_output_tokens(self, extra):
-        provider = _FakeProvider(content="이어진 장면.")
-        client, project_id, _ = _http(provider, package=_package())
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘.", **extra},
-        )
-        self.assertEqual(response.status_code, 200)
-        return provider.last_request.max_tokens
-
-    def test_default_preset_is_short_1024(self):
-        # under-strict: omitting the field keeps the pre-slice single value.
-        self.assertEqual(self._generated_output_tokens({}), 1024)
-
-    def test_short_preset_override_reaches_generation(self):
-        # Load-bearing guard for the short/base path SPECIFICALLY. The service's
-        # own construction default is also 1024, so `test_default_preset_is_short`
-        # alone cannot prove the endpoint resolves+passes the preset (both paths
-        # give 1024). Overriding short to a value the service default is NOT makes
-        # the omitted-field request bite: dropping `max_output_tokens=` from the
-        # endpoint re-fails this (provider would get the service default 1024).
-        provider = _FakeProvider(content="x")
-        with patch.dict(os.environ, {"WRITING_OUTPUT_LENGTH_SHORT": "1500"}):
-            client, project_id, _ = _http(provider, package=_package())
-            response = client.post(
-                f"/projects/{project_id}/writing/generate",
-                json={"request_id": "wr1", "instruction": "이어서 써줘."},
-            )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(provider.last_request.max_tokens, 1500)
-
-    def test_presets_map_to_confirmed_tokens(self):
-        # short is synchronous (the provider sees the resolved cap); medium/long are
-        # async under 증분 2c — the endpoint returns 202 and carries the resolved cap
-        # on the enqueued job's ``max_output_tokens`` (the worker consumes it). Both
-        # channels must map the preset to the same confirmed token counts; asserting
-        # only the sync channel would let the async resolution silently drift.
-        self.assertEqual(
-            self._generated_output_tokens({"output_length": "short"}), 1024
-        )
-        for preset, expected in (("medium", 2048), ("long", 4096)):
+    def test_every_length_enqueues_with_the_same_output_cap(self):
+        """Guard the old lower caps and preserve the independent input budget."""
+        for preset in (None, "short", "medium", "long"):
             with self.subTest(preset=preset):
+                provider = _FakeProvider()
                 jobs = WritingGenerationJobService(
                     InMemoryWritingGenerationJobRepository()
                 )
-                client, project_id, _ = _http(
-                    _FakeProvider(), package=_package(),
-                    writing_generation_job_service=jobs,
+                client, project_id, context = _http(
+                    provider, package=_package(), writing_generation_job_service=jobs,
                 )
-                response = client.post(
-                    f"/projects/{project_id}/writing/generate",
-                    json={"request_id": "wr1", "instruction": "이어서 써줘.",
-                          "output_length": preset,
-                          "current_position": {"draft_id": "d1", "version_id": "v1"}},
-                )
+                body = {
+                    "request_id": "wr1", "instruction": "이어서 써줘.",
+                    "current_position": {"draft_id": "d1", "version_id": "v1"},
+                    "max_tokens": 512,
+                }
+                if preset is not None:
+                    body["output_length"] = preset
+                with patch.dict(os.environ, {"DRAFT_RAW_TEXT_MAX_CHARS": "1234"}):
+                    response = client.post(
+                        f"/projects/{project_id}/writing/generate", json=body,
+                    )
                 self.assertEqual(response.status_code, 202)
-                job_id = response.json()["job"]["job_id"]
-                self.assertEqual(jobs.get(job_id).max_output_tokens, expected)
+                job = jobs.get(response.json()["job"]["job_id"])
+                self.assertEqual(job.output_length, preset or "short")
+                self.assertEqual(job.max_output_tokens, 15_000)
+                self.assertEqual(job.max_tokens, 512)
+                self.assertIsNone(provider.last_request)
+                self.assertIsNone(context.last_request)
 
     def test_unknown_preset_is_400_and_never_reaches_model(self):
         provider = _FakeProvider()
@@ -728,58 +587,24 @@ class WritingOutputLengthPresetTest(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIsNone(provider.last_request)
 
-    def test_preset_is_independent_of_input_max_tokens(self):
-        # over-strict guard: input budget (max_tokens) and output preset are
-        # separate axes — moving one must not move the other. Under 증분 2c long is
-        # async, so both axes land on the enqueued job: ``max_output_tokens`` (the
-        # output preset) and ``max_tokens`` (the input ContextPackage budget the
-        # worker will pass to context search). Collapsing the two would cross-wire
-        # the axes on the job.
+    def test_output_cap_can_be_configured_independently(self):
         jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
-        client, project_id, _ = _http(
-            _FakeProvider(), package=_package(),
-            writing_generation_job_service=jobs,
-        )
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘.",
-                  "max_tokens": 512, "output_length": "long",
-                  "current_position": {"draft_id": "d1", "version_id": "v1"}},
-        )
+        with patch.dict(os.environ, {"WRITING_GENERATION_MAX_OUTPUT_TOKENS": "4096"}):
+            client, project_id, _ = _http(writing_generation_job_service=jobs)
+            response = client.post(
+                f"/projects/{project_id}/writing/generate",
+                json={
+                    "request_id": "wr1", "instruction": "이어서 써줘.",
+                    "current_position": {"draft_id": "d1", "version_id": "v1"},
+                },
+            )
         self.assertEqual(response.status_code, 202)
-        job = jobs.get(response.json()["job"]["job_id"])
-        self.assertEqual(job.max_output_tokens, 4096)  # output → preset
-        self.assertEqual(job.max_tokens, 512)          # input → max_tokens
-
-    def test_env_override_remaps_preset(self):
-        with patch.dict(os.environ, {"WRITING_OUTPUT_LENGTH_MEDIUM": "3000"}):
-            self.assertEqual(
-                _writing_output_length_tokens()[OutputLength.MEDIUM], 3000,
-            )
-
-    def test_short_defaults_to_generate_max_tokens_env(self):
-        # backward compat: the existing WRITING_GENERATE_MAX_TOKENS still tunes the
-        # short/base preset unless a dedicated override wins.
-        with patch.dict(os.environ, {"WRITING_GENERATE_MAX_TOKENS": "800"}):
-            self.assertEqual(
-                _writing_output_length_tokens()[OutputLength.SHORT], 800,
-            )
-        with patch.dict(os.environ, {"WRITING_GENERATE_MAX_TOKENS": "800",
-                                     "WRITING_OUTPUT_LENGTH_SHORT": "900"}):
-            self.assertEqual(
-                _writing_output_length_tokens()[OutputLength.SHORT], 900,
-            )
+        self.assertEqual(jobs.get(response.json()["job"]["job_id"]).max_output_tokens, 4096)
 
     def test_invalid_env_fails_app_creation(self):
-        invalid = (
-            ("WRITING_OUTPUT_LENGTH_SHORT", "0"),
-            ("WRITING_OUTPUT_LENGTH_MEDIUM", "-1"),
-            ("WRITING_OUTPUT_LENGTH_LONG", "0"),
-            ("WRITING_OUTPUT_LENGTH_MEDIUM", "not-an-integer"),
-        )
-        for name, value in invalid:
-            with self.subTest(name=name, value=value), patch.dict(
-                os.environ, {name: value}
+        for value in ("0", "-1", "not-an-integer"):
+            with self.subTest(value=value), patch.dict(
+                os.environ, {"WRITING_GENERATION_MAX_OUTPUT_TOKENS": value}
             ):
                 with self.assertRaises(ValueError):
                     create_app()
@@ -793,33 +618,7 @@ class WritingOutputLengthPresetTest(unittest.TestCase):
 
 
 class WritingReportBudgetTest(unittest.TestCase):
-    """The self-report budget must stay above the longest prose preset.
-
-    The report is a structured JSON summary OF the generated prose, so its output
-    cap has to exceed the prose it describes. When it did not (the 1024 default
-    shipped alongside the 2048/4096 presets of 증분 2), the report JSON was cut
-    off mid-string and every affected generation failed as `invalid_report` —
-    reproduced live on 2026-07-22, where the truncation always landed in the same
-    ~2200-character window no matter how long the prose was.
-
-    This is the lock that makes the coupling explicit: raising
-    WRITING_OUTPUT_LENGTH_LONG without raising the report budget re-fails here.
-    """
-
-    def test_report_budget_exceeds_longest_prose_preset(self):
-        longest = max(_writing_output_length_tokens().values())
-        self.assertGreater(WRITING_REPORT_DEFAULT_MAX_TOKENS, longest)
-
-    def test_raising_the_long_preset_alone_is_caught(self):
-        # under-strict: the coupling is checked against the CURRENT preset values,
-        # not against a hard-coded 4096, so an operator who lifts the prose ceiling
-        # past the report budget trips this instead of hitting truncation live.
-        with patch.dict(
-            os.environ,
-            {"WRITING_OUTPUT_LENGTH_LONG": str(WRITING_REPORT_DEFAULT_MAX_TOKENS)},
-        ):
-            longest = max(_writing_output_length_tokens().values())
-            self.assertFalse(WRITING_REPORT_DEFAULT_MAX_TOKENS > longest)
+    """Report calls keep their own JSON output ceiling."""
 
     def test_default_budget_reaches_the_report_provider(self):
         # over-strict: the constant must actually be what the report service runs
@@ -956,58 +755,31 @@ class WritingReviseGateBudgetDerivationTest(unittest.TestCase):
 
 
 class WritingContextBudgetApiTest(unittest.TestCase):
-    """K-4 (프론트 글자수 표시·경고): GET /writing/budget이 R-a 유도 예산을 per-preset으로
-    프론트에 노출한다. wiring 잠금 — 유도 **산식**은 test_report_budget_derivation.py가
-    잠그고, 여기는 **엔드포인트가 출력 프리셋마다 derive_context_budget을 거쳐 노출한다**는
-    한 가지를 건다.
-
-    양방향:
-      - 창을 알면 preset마다 줄어든다(후보 상한 1024<2048<4096). 엔드포인트가 세 preset에
-        같은 upper bound를 건네면(변이) 셋이 같아져 expected 불일치로 이 셀이 문다.
-      - 창을 모르면(model_capabilities=None) 요청값 그대로 — 유도가 정상 요청을 깎지 않는다.
-    """
+    """The client budget uses the same generation cap as the worker."""
 
     def _budget(self, app, project_id):
         return _TestClient(app).get(f"/projects/{project_id}/writing/budget")
 
-    def test_known_window_derives_each_preset(self):
-        # under-strict: 창을 아는 capabilities에서 세 preset 값이 derive 산식과 정확히
-        # 일치한다(베타 실측 창 16384 — short=8192 clamp · medium≈7273 · long≈5307).
-        caps = _WindowCapabilities(window=16384)
-        with patch.object(main_module, "_default_model_capabilities",
-                          return_value=caps):
+    def test_known_window_derives_a_shared_budget(self):
+        caps = _WindowCapabilities(window=24_000)
+        with patch.object(main_module, "_default_model_capabilities", return_value=caps):
             app = create_app()
         project_id = _TestClient(app).post(
             "/projects", json={"name": "Novel"}).json()["id"]
         response = self._budget(app, project_id)
 
         self.assertEqual(response.status_code, 200)
-        tokens = response.json()["context_budget_tokens"]
-        self.assertEqual(set(tokens), {"short", "medium", "long"})
-
-        presets = _writing_output_length_tokens()
-
-        async def expected(upper_bound: int) -> int:
-            return await derive_context_budget(
-                requested_tokens=DEFAULT_CONTEXT_BUDGET_TOKENS,
-                capabilities=caps,
-                report_output_cap=WRITING_REPORT_DEFAULT_MAX_TOKENS,
-                report_system_template=REPORT_SYSTEM_TEMPLATE,
-                candidate_tokens_upper_bound=upper_bound,
-            )
-
-        self.assertEqual(
-            tokens["short"],
-            asyncio.run(expected(presets[OutputLength.SHORT])))
-        self.assertEqual(
-            tokens["medium"],
-            asyncio.run(expected(presets[OutputLength.MEDIUM])))
-        self.assertEqual(
-            tokens["long"],
-            asyncio.run(expected(presets[OutputLength.LONG])))
-        # 후보 상한이 클수록 예산이 줄어든다(long 출력 상한이 가장 크므로 long이 가장 작다).
-        self.assertGreaterEqual(tokens["short"], tokens["long"])
-        self.assertLess(tokens["long"], DEFAULT_CONTEXT_BUDGET_TOKENS)
+        expected = _run(derive_context_budget(
+            requested_tokens=DEFAULT_CONTEXT_BUDGET_TOKENS,
+            capabilities=caps,
+            report_output_cap=WRITING_REPORT_DEFAULT_MAX_TOKENS,
+            report_system_template=REPORT_SYSTEM_TEMPLATE,
+            candidate_tokens_upper_bound=15_000,
+        ))
+        self.assertLess(expected, DEFAULT_CONTEXT_BUDGET_TOKENS)
+        self.assertEqual(response.json()["context_budget_tokens"], {
+            "short": expected, "medium": expected, "long": expected,
+        })
 
     def test_unknown_window_leaves_the_requested_budget(self):
         # over-strict: 게이트웨이가 없으면(model_capabilities=None) 유도 no-op → 세 preset
@@ -1108,8 +880,8 @@ class WritingAcceptBudgetDerivationTest(unittest.TestCase):
         self.assertEqual(context.last_request.context_budget.max_tokens, 8192)
 
 
-class WritingGenerateEnvelopeKeyTest(unittest.TestCase):
-    """C0 exact-key safety net for the generate envelope (SoT v1.7.1, D3=A).
+class WritingReportEnvelopeKeyTest(unittest.TestCase):
+    """C0 exact-key safety net for the report envelope (SoT v1.7.1, D3=A).
 
     ``response_model`` silently DROPS any field a model does not declare, so a
     model narrower than ``_writing_candidate_payload`` would delete fields from
@@ -1124,13 +896,12 @@ class WritingGenerateEnvelopeKeyTest(unittest.TestCase):
         # A fully-populated candidate (claims/hints/risks/pointers) so every
         # nested key set is exercised, not just the empty top level.
         client, project_id, _ = _http(
-            _FakeProvider(content="이어진 장면."),
-            package=_package(),
-            reporter=_FakeReporter(),
+            package=_package(), report_service=_FakeReporter(),
         )
         body = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘."},
+            f"/projects/{project_id}/writing/report",
+            json={"request_id": "wr1", "instruction": "이어서 써줘.",
+                  "candidate_text": "이어진 장면."},
         ).json()
         self.assertEqual(set(body), {
             "request_id", "project_id", "task_type", "output_type", "text",
@@ -1158,7 +929,7 @@ class WritingGenerateEnvelopeKeyTest(unittest.TestCase):
         report v3부터 모델은 requires_gate_check/should_analyze_after_save를
         내지 않고 서버 정책 상수(True)가 채운다(파서 기본값 반전은
         test_writing_report가 잡는다). 이 셀은 그 짝으로 **공개 wire**를 잡는다:
-        실 파서(v3 3키 출력)를 통과한 후보가 generate 응답에 True를 실어 나르는지.
+        실 파서(v3 3키 출력)를 통과한 후보가 report 응답에 True를 실어 나르는지.
         under-strict: 파서가 모델 출력을 다시 읽거나 payload 조립이 다른 값을
         읽으면 이 표면 값이 바뀌어 실패한다.
         over-strict: 값을 뒤집는 과잉 교정(not)도 실패한다.
@@ -1173,22 +944,20 @@ class WritingGenerateEnvelopeKeyTest(unittest.TestCase):
             "risk_notes": [],
         }, ensure_ascii=False)
         provider = FakeLLMProvider([
-            GenerationResult(model="fake-writer", content="이어진 장면.",
-                             finish_reason="stop", usage=TokenUsage(1, 1)),
             GenerationResult(model="fake-writer", content=report,
                              finish_reason="stop", usage=TokenUsage(1, 1)),
         ])
         templates = PromptTemplateService(InMemoryPromptTemplateRepository())
         seed_report_template(templates)
         client, project_id, _ = _http(
-            provider,
             package=_package(),
-            reporter=WritingCandidateReportService(
+            report_service=WritingCandidateReportService(
                 provider, prompt_templates=templates),
         )
         body = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘."},
+            f"/projects/{project_id}/writing/report",
+            json={"request_id": "wr1", "instruction": "이어서 써줘.",
+                  "candidate_text": "이어진 장면."},
         ).json()
         self.assertIs(body["candidate_claims"][0]["requires_gate_check"], True)
         self.assertIs(
@@ -1196,20 +965,7 @@ class WritingGenerateEnvelopeKeyTest(unittest.TestCase):
 
 
 class WritingGenerateAsyncBranchTest(unittest.TestCase):
-    """증분 2c (D5=A): the generate endpoint branches on ``output_length``.
-
-    Boundary matrix — the preset selects sync vs async (the server owns the
-    mapping; the worker owns execution):
-      - short (1024)             → 200 + WritingCandidatePayload (sync, unchanged)
-      - medium (2048)/long (4096)→ 202 + {job, idempotent_replay} (enqueued,
-                                   non-blocking; worker runs it)
-      - async + no current_position → 400 (the pad is keyed per-draft)
-      - short + no current_position → 200 (over-strict: the 400 is async-only)
-      - async does NOT call writing.generate/context_search/scratch (worker's job)
-      - same (project_id, request_id) re-POST → 202 idempotent_replay=true, one job
-      - GET .../generation-jobs/{job_id} → 200 + full status payload
-      - GET 404 not-found / wrong-project; GET surfaces terminal fields
-    """
+    """Draft-scoped background scheduling, replay, and status lookup."""
 
     _POSITION = {"draft_id": "d1", "version_id": "v1"}
 
@@ -1257,22 +1013,6 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json()["job"]["output_length"], "long")
 
-    def test_short_preset_stays_synchronous(self):
-        # over-strict: short must NOT take the async branch. short returns a real
-        # candidate (200) and DID call generate — flipping short into the async
-        # branch would make this 400 (no current_position) and leave last_request
-        # None.
-        provider = _FakeProvider(content="이어진 장면.")
-        client, project_id, _ = self._http(provider=provider)
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr1", "instruction": "이어서 써줘.",
-                  "output_length": "short"},
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["text"], "이어진 장면.")
-        self.assertIsNotNone(provider.last_request)
-
     def test_async_without_current_position_is_400(self):
         # under-strict: the pad is per-draft, so async with no anchor has nowhere
         # to display. Removing the 400 would enqueue an unanchored job.
@@ -1288,9 +1028,7 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
         # Rejection enqueues nothing.
         self.assertEqual(jobs.list_for_draft(project_id, "d1"), ())
 
-    def test_short_without_current_position_is_not_400(self):
-        # over-strict guard: the async-only 400 must not bleed into the short path.
-        # short with no current_position still works (positionless generate allowed).
+    def test_short_without_current_position_is_400(self):
         provider = _FakeProvider(content="ok")
         client, project_id, _ = self._http(provider=provider)
         response = client.post(
@@ -1298,7 +1036,8 @@ class WritingGenerateAsyncBranchTest(unittest.TestCase):
             json={"request_id": "wr1", "instruction": "x",
                   "output_length": "short"},  # no current_position
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(provider.last_request)
 
     def test_async_is_idempotent_on_request_id(self):
         # same (project_id, request_id) re-POST returns the SAME job, not a second
@@ -1503,7 +1242,7 @@ class WritingGenerationJobRetryTest(unittest.TestCase):
         self.assertIsNone(body["failure_reason"])
         self.assertIsNone(body["failure_detail"])
         # the worker's claim loop can now pick it up again
-        self.assertIsNotNone(jobs.claim_next())
+        self.assertEqual(jobs.claim_next().max_output_tokens, 15_000)
 
     def test_retry_non_failed_states_are_409(self):
         # over-strict: only FAILED is retryable — pending/running/succeeded raise
@@ -1761,7 +1500,7 @@ class AutoNextSceneApiTest(unittest.TestCase):
                 self.assertEqual(jobs.list_for_draft(project_id, scene.id), ())
 
     def test_start_next_unit_from_the_last_scene_is_accepted(self):
-        client, core, _jobs, _provider, project_id, chapter, scene = self._setup()
+        client, core, jobs, _provider, project_id, chapter, scene = self._setup()
         follower = core.create_scene(
             project_id=project_id, chapter_id=chapter.id, title="보관 장면")
         core.archive_draft(project_id=project_id, draft_id=follower.id)
@@ -1770,6 +1509,9 @@ class AutoNextSceneApiTest(unittest.TestCase):
             f"/projects/{project_id}/writing/generate", json=self._next_body(scene))
 
         self.assertEqual(response.status_code, 202)
+        job = jobs.get(response.json()["job"]["job_id"])
+        self.assertEqual(job.max_output_tokens, 15_000)
+        self.assertEqual(job.intent, "start_next_unit")
 
     def test_append_is_never_blocked_by_a_next_scene(self):
         client, core, _jobs, _provider, project_id, chapter, scene = self._setup()
@@ -1929,7 +1671,7 @@ class ReviseTextTest(unittest.TestCase):
         provider = _FakeProvider(content="고친 글.")
         core = CoreSotService(InMemoryCoreSotRepository())
         app = create_app(
-            service=core, writing_service=_service(provider),
+            service=core,
             context_search_service=_FakeContextSearch(_package()),
             writing_scratch_service=scratch,
             writing_generation_job_service=jobs)
@@ -1949,11 +1691,7 @@ class ReviseTextTest(unittest.TestCase):
         return body
 
     def test_even_a_short_original_is_revised_in_the_background(self):
-        # 오너 2026-12-02: 짧은 원문의 동기 수정이 배포에서 프록시 100초 제한(524)에
-        # 걸렸다. Under-strict: 짧아도 202 job 이고 요청 경로는 모델을 부르지 않는다.
-        # 오너 2026-12-03: 짧은 원문도 가장 큰 프리셋(long)이다 — short(1024)는 생각
-        # 모델이 상한을 생각에 써 finish_reason=length 로 잘렸다. 요청이 short 를 보내도
-        # 무시된다. Under-strict: 원문 길이로 프리셋을 고르면 short 가 되어 다시 붉다.
+        # A short original still queues and gets the same ceiling as continuation.
         client, project_id, _scratch, jobs, provider = self._http()
 
         response = client.post(
@@ -1965,21 +1703,9 @@ class ReviseTextTest(unittest.TestCase):
         job = jobs.get(response.json()["job"]["job_id"])
         self.assertEqual(job.task_type, "revise_text")
         self.assertEqual(job.output_length, "long")
-        # 출력 상한은 long(4096)과 원고 상한 글자수(8000) 중 큰 쪽 — 장면 전체 수정안이
-        # 원고 상한까지 와도 생각 여유가 남는다(오너 2026-12-03).
-        self.assertEqual(job.max_output_tokens, 8000)
+        self.assertEqual(job.max_output_tokens, 15_000)
         self.assertEqual(job.target_text, "짧은 원문.")
         self.assertEqual(job.target_start, 7)
-
-    def test_continue_scene_short_stays_synchronous(self):
-        # over-strict: 이어쓰기 short 는 이번 변경 범위 밖 — 여전히 동기 200 이다.
-        client, project_id, _scratch, _jobs, provider = self._http()
-        response = client.post(
-            f"/projects/{project_id}/writing/generate",
-            json={"request_id": "wr-c", "instruction": "이어서",
-                  "current_position": {"draft_id": "d1", "version_id": "v1"}})
-        self.assertEqual(response.status_code, 200)
-        self.assertIsNotNone(provider.last_request)
 
     def test_long_original_runs_as_a_background_job_carrying_the_target(self):
         client, project_id, _scratch, jobs, provider = self._http()

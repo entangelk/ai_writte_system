@@ -46,3 +46,10 @@ def draft_raw_text_max_chars() -> int:
         raise ValueError("DRAFT_RAW_TEXT_MAX_CHARS must be at least 1")
     return value
 
+
+
+def writing_generation_max_output_tokens() -> int:
+    value = _env_int("WRITING_GENERATION_MAX_OUTPUT_TOKENS", 15_000)
+    if value < 1:
+        raise ValueError("WRITING_GENERATION_MAX_OUTPUT_TOKENS must be at least 1")
+    return value

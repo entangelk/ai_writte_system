@@ -437,7 +437,7 @@ class WritingGenerationJobService:
         return updated
 
     def mark_pending_for_retry(
-        self, job: WritingGenerationJob,
+        self, job: WritingGenerationJob, *, max_output_tokens: int | None = None,
     ) -> WritingGenerationJob:
         """Explicitly reset one FAILED job to PENDING so the worker re-claims it.
 
@@ -466,6 +466,9 @@ class WritingGenerationJobService:
             failure_detail=None,
             claimed_at=None,
             retry_count=job.retry_count + 1,
+            max_output_tokens=(
+                job.max_output_tokens if max_output_tokens is None else max_output_tokens
+            ),
         )
         self._repo.update(updated)
         return updated

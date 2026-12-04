@@ -39,6 +39,15 @@ from services.application.app.main import (
     _default_writing_scratch_service,
     create_app,
 )
+from services.application.app.writing.generation_job import (
+    InMemoryWritingGenerationJobRepository,
+    WritingGenerationJobService,
+    WritingGenerationJobStatus,
+)
+from services.application.app.writing.generation_worker import (
+    GenerationCollaborators,
+    execute_generation_job,
+)
 from services.application.app.writing.models import WritingGateDecision
 from services.application.app.writing.scratch import (
     MAX_SCRATCH_PER_DRAFT,
@@ -284,16 +293,25 @@ class _ScratchClient:
 
 def _generate_app(scratch, *, content="이어진 장면."):
     core = CoreSotService(InMemoryCoreSotRepository())
+    jobs = WritingGenerationJobService(InMemoryWritingGenerationJobRepository())
     app = create_app(
         service=core,
-        writing_service=_service(_FakeProvider(content=content)),
-        context_search_service=_FakeContextSearch(_package()),
         writing_scratch_service=scratch,
+        writing_generation_job_service=jobs,
     )
     authenticate(app)
     client = _ScratchClient(app)
     project_id = client.post("/projects", json={"name": "Novel"}).json()["id"]
-    return client, project_id
+    worker = GenerationCollaborators(
+        context_search=_FakeContextSearch(_package()),
+        writing=_service(_FakeProvider(content=content)),
+        scratch=scratch, jobs=jobs, needs=(),
+    )
+    return client, project_id, worker
+
+
+def _run_generation(worker):
+    return asyncio.run(execute_generation_job(worker.jobs.claim_next(), worker))
 
 
 class ScratchGenerateHttpTest(unittest.TestCase):
@@ -301,13 +319,14 @@ class ScratchGenerateHttpTest(unittest.TestCase):
         # under-strict: the safety net fires — the generated candidate is
         # recoverable for the draft it continues.
         scratch = WritingScratchService(InMemoryWritingScratchRepository())
-        client, project_id = _generate_app(scratch, content="복구 대상 초안")
+        client, project_id, worker = _generate_app(scratch, content="복구 대상 초안")
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "이어서 써줘.",
                   "current_position": {"draft_id": "d1", "version_id": "v1"}},
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(_run_generation(worker).status, WritingGenerationJobStatus.SUCCEEDED)
         items = scratch.list_for_draft(project_id, "d1")
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].candidate_text, "복구 대상 초안")
@@ -324,7 +343,7 @@ class ScratchGenerateHttpTest(unittest.TestCase):
         # append_current/null accept and the new scene text gets mixed into the
         # previous scene.
         scratch = WritingScratchService(InMemoryWritingScratchRepository())
-        client, project_id = _generate_app(scratch, content="새 장면 본문")
+        client, project_id, worker = _generate_app(scratch, content="새 장면 본문")
         # 2026-12-02: start_next_unit 은 실제 장면에서만 시작한다(다음 장면 존재 검사가
         # 그 장면을 읽는다 — 없는 원고는 404).
         chapter_id = client.post(
@@ -342,24 +361,26 @@ class ScratchGenerateHttpTest(unittest.TestCase):
                 "next_unit": {"title": "다음 장면", "goal": "긴장 유지"},
             },
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(_run_generation(worker).status, WritingGenerationJobStatus.SUCCEEDED)
         entry = scratch.list_for_draft(project_id, draft_id)[0]
         self.assertEqual(entry.intent, "start_next_unit")
         self.assertEqual(entry.next_unit, {"title": "다음 장면", "goal": "긴장 유지"})
-        self.assertEqual(response.json()["intent"], "start_next_unit")
-        self.assertEqual(response.json()["next_unit"], {
+        self.assertEqual(worker.jobs.get(response.json()["job"]["job_id"]).intent, "start_next_unit")
+        self.assertEqual(worker.jobs.get(response.json()["job"]["job_id"]).next_unit, {
             "title": "다음 장면", "goal": "긴장 유지"})
 
     def test_generate_without_position_does_not_persist(self):
         # over-strict: no draft key → no orphan scratch entry. The recovery net
         # is draft-scoped; a positionless generate has nothing to key on.
         scratch = WritingScratchService(InMemoryWritingScratchRepository())
-        client, project_id = _generate_app(scratch)
+        client, project_id, worker = _generate_app(scratch)
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "이어서 써줘."},
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(worker.jobs.claim_next())
         self.assertEqual(scratch.list_for_draft(project_id, "d1"), ())
 
 
@@ -586,16 +607,18 @@ class ScratchBestEffortIsolationTest(unittest.TestCase):
     cell the moment it becomes canonical.
     """
 
-    def test_generate_succeeds_when_scratch_save_raises(self):
+    def test_background_generate_fails_when_scratch_save_raises(self):
         scratch = _ExplodingScratch(InMemoryWritingScratchRepository())
-        client, project_id = _generate_app(scratch, content="살아남는 초안")
+        client, project_id, worker = _generate_app(scratch, content="살아남는 초안")
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "이어서 써줘.",
                   "current_position": {"draft_id": "d1", "version_id": "v1"}},
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["text"], "살아남는 초안")
+        self.assertEqual(response.status_code, 202)
+        result = _run_generation(worker)
+        self.assertEqual(result.status, WritingGenerationJobStatus.FAILED)
+        self.assertIsNone(result.result_scratch_id)
 
     def test_accept_succeeds_when_scratch_clear_raises(self):
         core = CoreSotService(InMemoryCoreSotRepository())
@@ -626,13 +649,14 @@ class ScratchBestEffortIsolationTest(unittest.TestCase):
         # over-strict: the net must not persist anything for a generation that
         # never produced a candidate.
         scratch = WritingScratchService(InMemoryWritingScratchRepository())
-        client, project_id = _generate_app(scratch)
+        client, project_id, worker = _generate_app(scratch)
         response = client.post(
             f"/projects/{project_id}/writing/generate",
             json={"request_id": "wr1", "instruction": "",
                   "current_position": {"draft_id": "d1", "version_id": "v1"}},
         )
         self.assertEqual(response.status_code, 400)
+        self.assertIsNone(worker.jobs.claim_next())
         self.assertEqual(scratch.list_for_draft(project_id, "d1"), ())
 
 

@@ -57,7 +57,7 @@ flowchart TB
     subgraph compute["내부 서비스 — loopback"]
         direction LR
         gateway["llm_gateway :8521\n키 회전 · 모델 폴백 · 창 가드"]
-        gworker["generation_worker\n비동기 생성 잡 (medium·long)"]
+        gworker["generation_worker\n글 생성 잡"]
         iworker["worker (index_sync)\noutbox → 색인 drain"]
         wworker["withdrawal_worker\n탈퇴 30일 종료 파기"]
     end
@@ -100,23 +100,29 @@ sequenceDiagram
     autonumber
     actor W as 작가
     participant A as application
+    participant Q as generation worker
     participant S as context search
     participant M as Mongo (정본)
     participant G as LLM 게이트웨이
     participant L as 모델
 
     W->>A: POST /writing/generate (지시문)
-    A->>S: ContextSearchRequest (필요축 고정)
+    A->>M: 생성 잡 접수
+    A-->>W: 202 + 잡 참조
+    Q->>M: 생성 잡 claim
+    Q->>S: ContextSearchRequest (필요축 고정)
     S->>G: 검색 계획 [LLM 1 — query_planner]
     G->>L: steps[] terminal JSON
     S->>M: 장면·최근 원고·기억 하이브리드 검색
     Note over S,M: 벡터(Chroma)+lexical(ES) RRF 융합 hit은<br/>전부 Mongo 정본 재조회로 검증 — stale·타 프로젝트 제거
     S->>S: 결정론 랭킹·예산 → ContextPackage
     S->>S: Context Gate (규칙 기반 — LLM 아님)
-    A->>G: 생성 [LLM 2 — writing_generation]
+    Q->>G: 생성 [LLM 2 — writing_generation]
     G->>L: ContextPackage + 지시문
-    A->>G: 후보 자기보고 [LLM 3 — writing_report]
-    A-->>W: 글 후보 (candidate — 아직 정본 아님)
+    Q->>G: 이어쓰기 후보 자기보고 [LLM 3 — writing_report]
+    Q->>M: 후보 저장 + 상태 갱신
+    W->>A: 결과 패드 조회
+    A-->>W: 글 후보
     W->>A: 게이트 판정 요청
     A->>G: Writing Gate [LLM 4 — writing_gate]
     G-->>A: findings[] → 서버가 판정 파생 (pass·revise·retrieve_more·needs_user_review·block)
@@ -156,12 +162,11 @@ flowchart TB
 승격은 별도 env 승인 하에만). "AI가 쓴 것이 곧 사실"이 되는 순간 기억이 오염되고 그 오염이
 다음 생성의 입력이 되어 복리로 커지기 때문이다.
 
-### 5-3. 비동기 생성 — medium·long 프리셋
+### 5-3. 비동기 생성
 
-출력이 긴 요청(medium·long)은 동기 경로를 돌지 않는다. `202 + 잡`으로 바뀌고
-generation_worker가 Mongo에서 잡을 원자적으로 claim해 §5-1과 같은 파이프라인을 수행한다.
-실패는 8종 taxonomy(`INVALID_REQUEST … INTERNAL`)로 분류되고 2회까지 60초 냉각 재시도된다.
-**과금은 성공 시에만** 일어난다.
+글 수정·이어쓰기·다음 장면 작성은 `202`와 잡 참조를 반환한다. 생성 워커가 Mongo에서
+잡을 claim하고 기본 15,000토큰 출력 상한으로 산문을 생성한다. 결과 패드는 잡 상태와
+scratch를 읽는다. 실패한 잡은 60초 쿨다운 뒤 재시도할 수 있고 성공한 생성 잡만 과금한다.
 
 ## 6. 배포 뷰 — 포트와 노출 경계
 

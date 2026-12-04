@@ -885,17 +885,8 @@ def _env_float(name: str, default: float) -> float:
 
 
 
-# The self-report's OUTPUT budget. It must exceed the longest prose preset
-# (WRITING_OUTPUT_LENGTH_LONG, 4096): the report is a structured JSON summary OF
-# that prose, so a cap at or below the prose length truncates the JSON mid-string
-# and the parser fails with `invalid_report` — observed live on 2026-07-22 at the
-# old 1024 default, where every failure cut off in the same ~2200-char window
-# regardless of prose length.
-#
-# The ceiling is the llama.cpp per-slot context (LLAMA_CTX_SIZE, 8192), which the
-# prompt and the completion share. 6144 leaves 2048 tokens of prompt headroom, so
-# the cap stays a real limit instead of being silently clamped by the server.
-# Raising it further only pays off together with a larger context window.
+# Self-report has its own JSON output budget. The model context window is
+# shared by that output, the generated prose, and the report prompt.
 WRITING_REPORT_DEFAULT_MAX_TOKENS = 6144
 
 
@@ -1022,9 +1013,7 @@ def _default_compare_service(memory: MemoryService) -> AnalysisCompareService:
 
 
 def _default_writing_service() -> WritingService | None:
-    # Phase 5.1: wire the Writing generation service when a Gateway is configured;
-    # otherwise the endpoint reports 503 (mirrors the analysis runner / compare
-    # judge / context search planner env gating).
+    # The generation worker needs a configured Gateway to execute queued jobs.
     base_url = os.environ.get("LLM_GATEWAY_BASE_URL")
     if not base_url:
         return None
@@ -1045,7 +1034,7 @@ def _default_writing_service() -> WritingService | None:
         ObservedProvider(provider, call_site=LlmCallSite.WRITING_GENERATION),
         prompt_templates=prompt_templates,
         model=os.environ.get("LLM_GATEWAY_MODEL") or None,
-        max_tokens=int(os.environ.get("WRITING_GENERATE_MAX_TOKENS", "1024")),
+        max_tokens=writing_generation_max_output_tokens(),
         reporter=reporter,
     )
 
@@ -1797,7 +1786,7 @@ def build_async_generation_collaborators() -> GenerationCollaborators | None:
         report_output_cap=_report_output_cap(),
         # 8.3 Q1-b=A: 비동기 생성의 차감 주체는 워커다. 같은 factory 를 쓰므로 요청
         # 경로와 **같은 원장**에 쓰고, 회원 조회는 주 창 키(가입일 기준)를 계산하기
-        # 위한 것이다. 여기서 빠뜨리면 medium/long 이 통째로 무료가 된다.
+        # 위한 것이다. 여기서 빠뜨리면 생성 전체가 무료가 된다.
         quota=GenerationJobCharger(
             enforcement=_default_quota_enforcement_service(jobs),
             users=_default_user_service(),
@@ -1843,11 +1832,11 @@ from .env import (
     _env_bool,
     _env_int,
     draft_raw_text_max_chars,
+    writing_generation_max_output_tokens,
 )
 from .api.models import (
     _WRITING_CONTINUE_SCENE_NEEDS,
     _project_brief_style_example_limits,
-    _writing_output_length_tokens,
 )
 from .api.errors import (
     _STORAGE_ERRORS,
@@ -1872,7 +1861,6 @@ def create_app(
         CandidateIdentityGroupApprovalService | None
     ) = None,
     gate_finding_service: GateFindingService | None = None,
-    writing_service: WritingService | None = None,
     writing_gate_service: WritingGateService | None = None,
     writing_report_service: WritingCandidateReportService | None = None,
     writing_revision_service: WritingRevisionService | None = None,
@@ -1922,7 +1910,7 @@ def create_app(
     """
     # Fail startup loudly for invalid environment-adjustable public bounds.
     _project_brief_style_example_limits()
-    _writing_output_length_tokens()
+    writing_generation_max_output_tokens()
     draft_raw_text_max_chars()
     # Owner 2026-08-23 (security audit finding ③ / verification H-3): the
     # interactive docs are NOT a public surface. With FastAPI defaults they
@@ -2066,14 +2054,13 @@ def create_app(
         writing_scratch_service or _default_writing_scratch_service()
     )
     # Async generation job store (async-pad D3=B/D4=A). The generate endpoint
-    # enqueues medium/long presets here (v1.7.27, 증분 2c); the worker
+    # enqueues all generation requests here; the worker
     # (scripts/generation_job_worker.py) claims and runs them. Always available
     # (in-memory default); a Mongo URI upgrades it to the durable adapter, which
     # the worker also uses so both sides see the same queue.
     writing_generation_jobs = (
         writing_generation_job_service or _default_writing_generation_job_service()
     )
-    writing = writing_service or _default_writing_service()
     writing_gate = writing_gate_service or _default_writing_gate_service()
     # R-a (오너 2026-07-31): 창·토큰 계수는 **앱 수명 동안 한 번씩만** 묻는다. 여기서 만들어야
     # 캐시가 요청 간에 살아남는다 — 요청마다 만들면 매 요청에 왕복이 두 번 붙는다.
@@ -2320,7 +2307,6 @@ def create_app(
     register_writing(
         app,
         core_sot=core_sot,
-        writing=writing,
         writing_gate=writing_gate,
         writing_report=writing_report,
         writing_revision=writing_revision,

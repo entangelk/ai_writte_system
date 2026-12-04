@@ -36,7 +36,7 @@
 | [![기억 후보 목록 화면](docs/img/기억후보목록_3x2.png)](docs/img/기억후보목록_3x2.png) | [![기억 후보 검토 화면](docs/img/기억후보검토_3x2.png)](docs/img/기억후보검토_3x2.png) |
 
 **움직이는 모습** — 실제 LLM 파이프라인이 돌아가는 녹화(클릭하면 원본 크기). 왼쪽은
-긴 출력이 `202 + 잡`으로 바뀌어 워커가 받는 [비동기 경로](docs/architecture.md#5-3-비동기-생성--mediumlong-프리셋)다:
+앱이 `202`와 잡 참조를 반환하고 워커가 처리하는 이어쓰기 화면이다. [비동기 생성](docs/architecture.md#5-3-비동기-생성)
 
 | 이어쓰기 생성 — 지시 → 백그라운드 생성 → 후보 도착 | 기억 후보 검토 — 근거 확인 → 승인 |
 |---|---|
@@ -218,7 +218,7 @@ flowchart TB
 | **① 결정 브리프** — 선택지 표(`선택지·설명·장점·단점`) + 구현자 추천 + 유예 항목을 적고 **멈춘다**. 추측 구현 금지 | [`docs/plans/`](docs/plans/README.md) | **122개** |
 | **② 구현 + 회귀 가드** — 가드는 **양방향**이어야 한다: 원래 결함을 재현하면 실패(under-strict), 과잉 교정으로 정상 경로를 깨도 실패(over-strict) | `tests/` | **3,163 passed / 4,427 subtests** |
 | **③ 독립 검증** — 구현자가 아닌 세션이 **뮤테이션**(고친 것을 되돌려 회귀가 다시 실패하는지)으로 반증을 시도한다 | [`docs/verifications/`](docs/verifications/README.md) | **317건 / 74일치** |
-| **④ 정본 개정** — 계약이 바뀌면 SoT 버전을 올리고 **변경 이유와 근거 링크**를 남긴다 | [`docs/system-contract-sot.md`](docs/system-contract-sot.md) | **v1.8.87**, 변경이력 전량 보존 |
+| **④ 정본 개정** — 계약이 바뀌면 SoT 버전을 올리고 **변경 이유와 근거 링크**를 남긴다 | [`docs/system-contract-sot.md`](docs/system-contract-sot.md) | **v1.9.0**, 변경이력 전량 보존 |
 | **⑤ 인수인계** — 다음 작업자가 시간을 잃지 않도록 **함정**을 기록한다 | [`HANDOFF.md`](HANDOFF.md) · [`docs/daily_logs/`](docs/daily_logs/) | 일자별 |
 
 **검증 판정 분포는 합격 216 · 조건부 합격 96 · 불합격 5**다. **조건부 합격이 30%**라는 것이

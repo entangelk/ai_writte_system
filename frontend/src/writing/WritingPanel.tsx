@@ -47,7 +47,7 @@ type WritingPanelProps = {
   dirty: boolean;
   hasVersions: boolean;
   readOnly: boolean;
-  // 증분 3 (D6): called when an async (medium/long) generate is accepted as a
+  // Called when a background generation is accepted as a
   // background job, so the editor starts polling it for the result pad.
   onAsyncJobStarted?: (job: WritingGenerationJob) => void;
   onCreateNextScene?: CreateNextScene;
@@ -220,9 +220,7 @@ export function WritingPanel(props: WritingPanelProps) {
     useState<"append_current" | "start_next_unit">("append_current");
   const [nextTitle, setNextTitle] = useState("");
   const [nextGoal, setNextGoal] = useState("");
-  // 증분 2 (D3=A): output-length preset. The server owns the preset→token mapping
-  // (short/medium/long → 1024/2048/4096). `long` is single-generate only — it is
-  // not run through the auto revise/retrieve loop (exceeds the loop wall clock).
+  // The server uses this selection as prose length guidance.
   const [outputLength, setOutputLength] =
     useState<"short" | "medium" | "long">("short");
   const [candidate, setCandidate] = useState<WritingCandidate | null>(null);
@@ -473,12 +471,7 @@ export function WritingPanel(props: WritingPanelProps) {
         next_unit: generateNextUnit,
       }, options);
       void refreshQuota();
-      // 증분 2c (D5=A): medium/long presets are async — the server enqueues a
-      // background job and returns 202 with a job reference instead of a
-      // candidate. The worker appends the result to scratch; the pad (increment 3)
-      // polls the job and displays it. Until then there is no candidate to show,
-      // and the Gate/auto-loop must not run (nothing to gate). The finally block
-      // clears progress + busy; the notice carries the "started" signal.
+      // A queued response hands tracking over to the draft's result pad.
       if ("job" in produced) {
         onAsyncJobStarted?.(produced.job);
         setNotice(
@@ -488,8 +481,7 @@ export function WritingPanel(props: WritingPanelProps) {
         );
         return;
       }
-      // short (sync): keep the candidate even if the following Gate call fails
-      // (transport/5xx preserves the candidate).
+      // Older servers can still return a synchronous candidate during deployment.
       setCandidate(produced);
       await runGate(produced, { requestId, trimmed, position });
     } catch (err) {
@@ -755,9 +747,9 @@ export function WritingPanel(props: WritingPanelProps) {
           }
           disabled={readOnly}
         >
-          <option value="short">짧은 수정</option>
+          <option value="short">짧게 이어쓰기</option>
           <option value="medium">중간부터 이어쓰기</option>
-          <option value="long">전체 작성 (자동 개선 없음)</option>
+          <option value="long">전체 작성</option>
         </select>
 
         <fieldset className="writing-intent" disabled={readOnly}>

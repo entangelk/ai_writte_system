@@ -25,6 +25,7 @@ import asyncio
 import json
 import unittest
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import httpx
 from fastapi.routing import APIRoute
@@ -53,6 +54,7 @@ from services.application.app.quota.billable_actions import (
 from services.application.app.quota.dedupe import DEDUPE_SOURCES, DedupeSource
 from services.application.app.quota.enforcement import (
     AdmissionMutex,
+    GenerationJobCharger,
     QuotaEnforcementService,
 )
 from services.application.app.quota.ledger import (
@@ -76,6 +78,15 @@ from services.application.app.quota.policy import (
 from services.application.app.writing.generation_job import (
     InMemoryWritingGenerationJobRepository,
     WritingGenerationJobService,
+    WritingGenerationJobStatus,
+)
+from services.application.app.writing.generation_worker import (
+    GenerationCollaborators,
+    execute_generation_job,
+)
+from services.application.app.writing.scratch import (
+    InMemoryWritingScratchRepository,
+    WritingScratchService,
 )
 from services.application.app.observability.llm_call_audit import LlmCallSite
 from services.application.app.observability.llm_call_scope import ObservedProvider
@@ -197,24 +208,29 @@ def _app(*, provider=None, limits=None, clock=None, jobs=None,
         InMemoryWritingGenerationJobRepository())
     enforcement, ledger = _enforcement(
         clock=clock, limits=limits, jobs=jobs, replays=replays)
+    context = _FakeContextSearch(_package(), error=context_error)
     app = create_app(
         service=CoreSotService(InMemoryCoreSotRepository()),
-        # ★ ``ObservedProvider`` 로 감싸는 것이 이 fixture 의 요점이다. Q1-a=A 의
-        # "provider 를 실제로 불렀는가"는 seam C 가 세는 값이라, **감싸기를
-        # 빠뜨린 조립은 그 경로를 통째로 무료로 만든다.** 배포 조립에서 그것을
-        # 막는 것은 기존 조립 가드(``test_llm_call_sites.py``)이고, 여기서는
-        # 그 조립을 그대로 흉내 내야 재려는 것을 잰다.
-        writing_service=(
-            _service(ObservedProvider(
-                provider, call_site=LlmCallSite.WRITING_GENERATION))
-            if provider is not None else None),
-        context_search_service=_FakeContextSearch(
-            _package(), error=context_error),
+        context_search_service=context,
         writing_generation_job_service=jobs,
         writing_report_service=report_service,
         quota_enforcement_service=enforcement,
     )
     client = _Client(app)
+    if provider is not None:
+        client.worker = GenerationCollaborators(
+            context_search=context,
+            writing=_service(ObservedProvider(
+                provider, call_site=LlmCallSite.WRITING_GENERATION)),
+            jobs=jobs, needs=(),
+            scratch=WritingScratchService(InMemoryWritingScratchRepository()),
+            quota=GenerationJobCharger(
+                enforcement=enforcement,
+                users=SimpleNamespace(get_by_id=lambda _user_id: (
+                    app.dependency_overrides[require_authenticated_user]()
+                )),
+            ),
+        )
     project_id = client.post("/projects", json={"name": "Novel"}).json()["id"]
     return client, project_id, ledger, clock, jobs
 
@@ -225,10 +241,17 @@ def _rows(ledger: InMemoryUsageLedgerRepository) -> list:
 
 def _generate(client, project_id, **overrides):
     body = {"request_id": "wr-1", "instruction": "이어서 써줘.",
-            "output_length": "short"}
+            "output_length": "short",
+            "current_position": {"draft_id": "d1", "version_id": "v1"}}
     body.update(overrides.pop("json", {}))
     return client.post(
         f"/projects/{project_id}/writing/generate", json=body, **overrides)
+
+
+
+def _run_generation(client):
+    worker = client.worker
+    return asyncio.run(execute_generation_job(worker.jobs.claim_next(), worker))
 
 
 class ChargeOnSuccessTest(unittest.TestCase):
@@ -237,7 +260,8 @@ class ChargeOnSuccessTest(unittest.TestCase):
     def test_a_successful_generate_leaves_one_row(self):
         client, project_id, ledger, _clock, _jobs = _app(
             provider=_FakeProvider(content="이어진 장면."))
-        self.assertEqual(_generate(client, project_id).status_code, 200)
+        self.assertEqual(_generate(client, project_id).status_code, 202)
+        self.assertEqual(_run_generation(client).status, WritingGenerationJobStatus.SUCCEEDED)
         rows = _rows(ledger)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].action, "writing_generate")
@@ -253,7 +277,8 @@ class ChargeOnSuccessTest(unittest.TestCase):
                 error=ProviderError(
                     code=ProviderErrorCode.UNAVAILABLE, message="boom",
                     retryable=True, provider="llm_gateway")))
-        self.assertEqual(_generate(client, project_id).status_code, 502)
+        self.assertEqual(_generate(client, project_id).status_code, 202)
+        self.assertEqual(_run_generation(client).status, WritingGenerationJobStatus.FAILED)
         self.assertEqual(_rows(ledger), [])
 
     def test_a_validation_400_is_not_charged(self):
@@ -266,7 +291,10 @@ class ChargeOnSuccessTest(unittest.TestCase):
 
     def test_an_unconfigured_collaborator_503_is_not_charged(self):
         client, project_id, ledger, _clock, _jobs = _app(provider=None)
-        self.assertEqual(_generate(client, project_id).status_code, 503)
+        response = client.post(f"/projects/{project_id}/writing/report", json={
+            "request_id": "rep-1", "instruction": "이어서", "candidate_text": "후보",
+        })
+        self.assertEqual(response.status_code, 503)
         self.assertEqual(_rows(ledger), [])
 
     def test_accepting_the_request_with_202_is_not_charged_here(self):
@@ -402,7 +430,8 @@ class RefusalStatusTest(unittest.TestCase):
     def test_the_duplicate_lock_answers_429_without_charging(self):
         client, project_id, ledger, _clock, _jobs = _app(
             provider=_FakeProvider(content="x"))
-        self.assertEqual(_generate(client, project_id).status_code, 200)
+        self.assertEqual(_generate(client, project_id).status_code, 202)
+        self.assertEqual(_run_generation(client).status, WritingGenerationJobStatus.SUCCEEDED)
         second = _generate(client, project_id, json={"request_id": "wr-2"})
         self.assertEqual(second.status_code, 429)
         # 잠금 실패가 차감을 남기면 일도 안 하고 돈만 받는 셈이다.
@@ -414,10 +443,12 @@ class RefusalStatusTest(unittest.TestCase):
         client, project_id, ledger, _clock, _jobs = _app(
             provider=_FakeProvider(content="x"))
         _generate(client, project_id)
+        _run_generation(client)
         confirmed = _generate(
             client, project_id, json={"request_id": "wr-2"},
             headers={CONFIRM_DUPLICATE_HEADER: "1"})
-        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(confirmed.status_code, 202)
+        _run_generation(client)
         self.assertEqual(len(_rows(ledger)), 2)
         # G4=A: 확인은 잠금을 옮긴 것이라 **다음 클릭은 다시 막힌다**.
         self.assertEqual(
@@ -429,7 +460,8 @@ class RefusalStatusTest(unittest.TestCase):
         client, project_id, ledger, clock, _jobs = _app(
             provider=_FakeProvider(content="x"),
             limits=QuotaLimits(daily_limit=1, weekly_limit=100))
-        self.assertEqual(_generate(client, project_id).status_code, 200)
+        self.assertEqual(_generate(client, project_id).status_code, 202)
+        self.assertEqual(_run_generation(client).status, WritingGenerationJobStatus.SUCCEEDED)
         clock.advance(10)
         response = client.post(
             f"/projects/{project_id}/writing/gate",
@@ -462,7 +494,6 @@ class RefusalStatusTest(unittest.TestCase):
         enforcement.admit = _broken
         app = create_app(
             service=CoreSotService(InMemoryCoreSotRepository()),
-            writing_service=_service(_FakeProvider(content="x")),
             context_search_service=_FakeContextSearch(_package()),
             quota_enforcement_service=enforcement,
         )
@@ -502,7 +533,7 @@ class ConfirmHeaderContentTest(unittest.TestCase):
     def test_a_non_blank_header_still_confirms(self):
         # over-strict 짝: 빈 값을 거르는 변경이 정상 확인까지 막으면 안 된다.
         self.assertEqual(
-            self._second({CONFIRM_DUPLICATE_HEADER: "1"}).status_code, 200)
+            self._second({CONFIRM_DUPLICATE_HEADER: "1"}).status_code, 202)
 
 
 class _CountingProvider(_FakeProvider):
@@ -568,7 +599,8 @@ class KeyConsumptionHttpTest(unittest.TestCase):
         provider = _CountingProvider()
         client, project_id, ledger, _clock, _jobs = _app(provider=provider)
         first = _generate(client, project_id, json={"request_id": "evade-1"})
-        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.status_code, 202)
+        _run_generation(client)
         self.assertEqual(provider.calls, 1)
         refused = _generate(client, project_id, json={"request_id": "evade-1"})
         self.assertEqual(refused.status_code, 409)
@@ -576,18 +608,22 @@ class KeyConsumptionHttpTest(unittest.TestCase):
         self.assertEqual(provider.calls, 1)  # provider 는 다시 안 돈다
         self.assertEqual(len(_rows(ledger)), 1)
 
-    def test_a_confirmed_resubmission_runs_again_and_charges_one_more(self):
-        """8.2b G4=A 가 약속한 +1 과금을 원장이 처음으로 이행하는 자리다."""
+    def test_confirmed_resubmission_of_a_job_replays_the_same_job(self):
         provider = _CountingProvider()
         client, project_id, ledger, _clock, _jobs = _app(provider=provider)
-        _generate(client, project_id, json={"request_id": "again-1"})
+        first = _generate(client, project_id, json={"request_id": "again-1"})
+        self.assertEqual(first.status_code, 202)
+        _run_generation(client)
         again = _generate(
             client, project_id, json={"request_id": "again-1"},
             headers={CONFIRM_DUPLICATE_HEADER: "1"},
         )
-        self.assertEqual(again.status_code, 200)
-        self.assertEqual(provider.calls, 2)
-        self.assertEqual(len(_rows(ledger)), 2)
+        self.assertEqual(again.status_code, 202)
+        self.assertTrue(again.json()["idempotent_replay"])
+        self.assertEqual(again.json()["job"]["job_id"], first.json()["job"]["job_id"])
+        self.assertIsNone(client.worker.jobs.claim_next())
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(len(_rows(ledger)), 1)
 
     def test_the_report_replays_its_stored_response_without_the_provider(self):
         """국소 C — 응답을 지속하지 않는 유일한 경로의 유실 회복. 재생은 provider
@@ -855,7 +891,8 @@ class MyQuotaEndpointTest(unittest.TestCase):
         client, project_id, _ledger, _clock, _jobs = _app(
             provider=_FakeProvider(content="이어진 장면."))
         before = self._quota(client)["remaining"]
-        self.assertEqual(_generate(client, project_id).status_code, 200)
+        self.assertEqual(_generate(client, project_id).status_code, 202)
+        self.assertEqual(_run_generation(client).status, WritingGenerationJobStatus.SUCCEEDED)
         self.assertEqual(self._quota(client)["remaining"], before - 1)
 
     def test_the_combined_remaining_is_the_smaller_window(self):
@@ -894,7 +931,8 @@ class MyQuotaEndpointTest(unittest.TestCase):
         for _ in range(3):
             self._quota(client)
         self.assertEqual(_rows(ledger), [])
-        self.assertEqual(_generate(client, project_id).status_code, 200)
+        self.assertEqual(_generate(client, project_id).status_code, 202)
+        self.assertEqual(_run_generation(client).status, WritingGenerationJobStatus.SUCCEEDED)
 
     def test_it_is_not_a_billable_operation(self):
         # 분류표에 들어가면 조회가 유료가 된다. 8.0 B4(=provider 를 부르는 경로만
@@ -924,7 +962,8 @@ class AdminIsNotExemptTest(unittest.TestCase):
             require_authenticated_user] = lambda: admin
         # 한도 0 행은 `_USER` 것이므로 관리자에게는 **기본값**이 적용된다 —
         # 그래서 이 요청은 통과한다(over-strict 짝: 관리자만 유독 막히지 않는다).
-        self.assertEqual(_generate(client, project_id).status_code, 200)
+        self.assertEqual(_generate(client, project_id).status_code, 202)
+        self.assertEqual(_run_generation(client).status, WritingGenerationJobStatus.SUCCEEDED)
         # 그리고 그 사용은 **원장에 남는다** — 면제였다면 행이 없다.
         quota = client.get("/me/quota").json()
         self.assertEqual(quota["daily"]["used"], 1)

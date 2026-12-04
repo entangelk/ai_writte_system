@@ -82,11 +82,9 @@ services:
       # structural caps alone still bound the loop off-deployment.
       WRITING_LOOP_MAX_TOTAL_TOKENS: "${WRITING_LOOP_MAX_TOTAL_TOKENS:-10000}"
       WRITING_LOOP_MAX_WALL_CLOCK_MS: "${WRITING_LOOP_MAX_WALL_CLOCK_MS:-60000}"
-      # Self-report OUTPUT budget. Must stay above the longest prose preset
-      # (WRITING_OUTPUT_LENGTH_LONG) — the report is a JSON summary OF the prose,
-      # so a cap at prose length truncates the JSON and fails as `invalid_report`.
-      # Ceiling is the llama per-slot context (LLAMA_CTX_SIZE 8192) shared with the
-      # prompt; 6144 keeps 2048 tokens of prompt headroom.
+      # Output ceiling for all queued prose generation, independent of draft size.
+      WRITING_GENERATION_MAX_OUTPUT_TOKENS: "${WRITING_GENERATION_MAX_OUTPUT_TOKENS:-15000}"
+      # Self-report uses a separate JSON output budget.
       WRITING_REPORT_MAX_TOKENS: "${WRITING_REPORT_MAX_TOKENS:-6144}"
       # Unaccepted-candidate recovery store: how many unaccepted drafts are kept
       # per 원고 before the oldest is dropped. Useful depth differs per writer, so
@@ -475,9 +473,8 @@ services:
       LLM_GATEWAY_TIMEOUT_SECONDS: "${LLAMA_TIMEOUT_SECONDS:-120}"
       # Same per-draft scratch cap as application (the pad shares the store).
       WRITING_SCRATCH_MAX_PER_DRAFT: "${WRITING_SCRATCH_MAX_PER_DRAFT:-20}"
-      # Output-length presets the endpoint enqueues (server owns the mapping).
-      WRITING_OUTPUT_LENGTH_MEDIUM: "${WRITING_OUTPUT_LENGTH_MEDIUM:-2048}"
-      WRITING_OUTPUT_LENGTH_LONG: "${WRITING_OUTPUT_LENGTH_LONG:-4096}"
+      # Keep the worker's generation setting aligned with the application.
+      WRITING_GENERATION_MAX_OUTPUT_TOKENS: "${WRITING_GENERATION_MAX_OUTPUT_TOKENS:-15000}"
       # Same self-report budget as application — the worker runs the same
       # generate→report pipeline, and a 1024 cap truncated the report JSON on
       # every long-prose job (2026-07-22 live e2e).

@@ -6,7 +6,7 @@ import {
   type WritingGenerationJob,
 } from "../api/client";
 
-// 증분 3 (D6): async medium/long generations run in the background worker. This
+// Generation runs in the background worker. This
 // hook tracks the jobs a session started, polls each every 5s WHILE it is still
 // running (D6=A: "생성 중일 때만 폴링"), and reports settled jobs so the pad can
 // refresh and the tab can show a completion badge. Entering a draft also

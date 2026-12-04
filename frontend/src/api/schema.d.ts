@@ -3130,6 +3130,7 @@ export interface components {
         WritingGateSeverity: "warning" | "error";
         /** WritingGenerateRequest */
         WritingGenerateRequest: {
+            /** @description Draft and version for the background job. Omission returns 400. */
             current_position?: components["schemas"]["ContextPositionBody"] | null;
             /**
              * Draft Excerpt
@@ -3145,7 +3146,7 @@ export interface components {
             intent: string;
             /**
              * Max Tokens
-             * @description Ceiling on the context-package (input) budget in tokens. The server may reduce it to fit the model's context window (R-a); never increased. Distinct from output_length (output tokens).
+             * @description Ceiling on the context-package (input) budget in tokens. The server may reduce it to fit the model's context window (R-a); never increased. The generation output ceiling is configured separately.
              * @default 8192
              */
             max_tokens: number;
@@ -10729,16 +10730,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WritingCandidatePayload"];
-                };
-            };
-            /** @description Async preset accepted — the generation job was enqueued for background execution; poll GET .../generation-jobs/{job_id}. */
+            /** @description Generation queued. Poll the returned job for status. */
             202: {
                 headers: {
                     [name: string]: unknown;

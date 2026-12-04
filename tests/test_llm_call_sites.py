@@ -607,23 +607,6 @@ class EndpointOpensAScopeTest(_EndpointHarness, unittest.TestCase):
         # ``idempotency_key`` is this endpoint's workflow tie.
         self._assert_recorded(audit, project_id, LlmCallSite.QUERY_PLANNER, "cs-1")
 
-    def test_generate_endpoint_scopes_planner_and_generation(self):
-        audit = _audit()
-        planner = _observed(LlmCallSite.QUERY_PLANNER, "plan")
-        writer = _observed(LlmCallSite.WRITING_GENERATION, "prose")
-        client = TestClient(self._app(
-            audit, context_search_service=_CallingContext(planner),
-            writing_service=_CallingWriting(writer)))
-        project_id = self._project(client)
-
-        response = client.post(f"/projects/{project_id}/writing/generate",
-                               json=self._writing_body())
-
-        self.assertEqual(response.status_code, 200)
-        self._assert_recorded(audit, project_id, LlmCallSite.QUERY_PLANNER, "wr-1")
-        self._assert_recorded(audit, project_id,
-                              LlmCallSite.WRITING_GENERATION, "wr-1")
-
     def test_report_endpoint_scopes_the_report_call(self):
         audit = _audit()
         planner = _observed(LlmCallSite.QUERY_PLANNER, "plan")
@@ -787,34 +770,6 @@ class EndpointReclassifiesTheFinalRejectionTest(_EndpointHarness, unittest.TestC
                 self.assertEqual(response.status_code, 502)
                 call = self._last(audit, project_id, LlmCallSite.QUERY_PLANNER)
                 self.assertEqual(call.outcome, expected.value)
-
-    def test_generate_endpoint_marks_a_rejected_self_report(self):
-        from services.application.app.writing.report import InvalidCandidateReport
-
-        audit = _audit()
-        planner = _observed(LlmCallSite.QUERY_PLANNER, "plan")
-        writer = _observed(LlmCallSite.WRITING_GENERATION, "prose")
-
-        class _ReportingWriting(_CallingWriting):
-            async def generate(self, *, request, package, max_output_tokens=None):
-                await self.provider.generate(object())
-                raise InvalidCandidateReport("report field must be an array")
-
-        client = TestClient(self._app(
-            audit, context_search_service=_CallingContext(planner),
-            writing_service=_ReportingWriting(writer)))
-        project_id = self._project(client)
-
-        response = client.post(f"/projects/{project_id}/writing/generate",
-                               json=self._writing_body())
-
-        self.assertEqual(response.status_code, 502)
-        call = self._last(audit, project_id, LlmCallSite.WRITING_GENERATION)
-        self.assertEqual(call.outcome, LlmCallOutcome.PARSE_ERROR.value)
-        # The planner's own call is untouched — it answered and was accepted.
-        self.assertEqual(
-            self._last(audit, project_id, LlmCallSite.QUERY_PLANNER).outcome,
-            LlmCallOutcome.SUCCESS.value)
 
     def test_report_endpoint_marks_a_rejected_report(self):
         from services.application.app.writing.report import InvalidCandidateReport
@@ -996,6 +951,32 @@ class GenerationWorkerOpensAScopeTest(unittest.TestCase):
         # The job's own request_id ties the worker's calls to the request that
         # enqueued it, so an async generation is not a KPI orphan.
         self.assertEqual({c.correlation_id for c in calls}, {"job-req-1"})
+
+    def test_worker_marks_only_the_invalid_report_call_as_a_parse_error(self):
+        from services.application.app.writing.generation_worker import (
+            execute_generation_job,
+        )
+
+        from services.application.app.writing.report import InvalidCandidateReport
+
+        class _ReportingWriting(_CallingWriting):
+            async def generate(self, *, request, package, max_output_tokens=None):
+                await self.provider.generate(object())
+                raise InvalidCandidateReport("report field must be an array")
+
+        audit = _audit()
+        provider = _observed(LlmCallSite.WRITING_REPORT, "invalid report")
+        job, collaborators = self._job_and_collaborators(audit, provider)
+        result = asyncio.run(execute_generation_job(
+            job, replace(collaborators, writing=_ReportingWriting(provider)),
+        ))
+
+        self.assertEqual(result.failure_reason.value, "invalid_report")
+        outcomes = {call.call_site: call.outcome for call in audit.list_calls("p1")}
+        self.assertEqual(outcomes, {
+            LlmCallSite.QUERY_PLANNER.value: LlmCallOutcome.SUCCESS.value,
+            LlmCallSite.WRITING_REPORT.value: LlmCallOutcome.PARSE_ERROR.value,
+        })
 
     def test_worker_without_an_audit_records_nothing_and_still_runs(self):
         # Over-strict guard: hand-assembled collaborators (tests, future

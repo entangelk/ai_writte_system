@@ -541,28 +541,6 @@ def _project_brief_style_example_limits() -> tuple[int, int]:
     return max_items, max_chars
 
 
-def _writing_output_length_tokens() -> dict[OutputLength, int]:
-    # 문체/분량 슬라이스 증분 2 (D3=A). The SERVER owns the preset→output-token
-    # mapping; the confirmed defaults are 1024/2048/4096 and each is env-adjustable
-    # with fail-loud validation (mirrors `_project_brief_style_example_limits`,
-    # increment 1's sibling precedent). `short` defaults to the existing
-    # WRITING_GENERATE_MAX_TOKENS so operators who already tuned it keep that value.
-    presets = {
-        OutputLength.SHORT: _env_int(
-            "WRITING_OUTPUT_LENGTH_SHORT",
-            _env_int("WRITING_GENERATE_MAX_TOKENS", 1024),
-        ),
-        OutputLength.MEDIUM: _env_int("WRITING_OUTPUT_LENGTH_MEDIUM", 2048),
-        OutputLength.LONG: _env_int("WRITING_OUTPUT_LENGTH_LONG", 4096),
-    }
-    for length, value in presets.items():
-        if value < 1:
-            raise ValueError(
-                f"WRITING_OUTPUT_LENGTH_{length.name} must be at least 1"
-            )
-    return presets
-
-
 class ProjectBriefVersionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1038,7 +1016,10 @@ class WritingGenerateRequest(BaseModel):
     draft_excerpt: str = ""
     # Retrieval query for the internal context search; defaults to the instruction.
     query: str | None = None
-    current_position: ContextPositionBody | None = None
+    current_position: ContextPositionBody | None = Field(
+        default=None,
+        description="Draft and version for the background job. Omission returns 400.",
+    )
     # R-a(오너 2026-07-31): 생성이 끝나면 같은 패키지로 self-report가 돌고 그쪽이 창을
     # 구속하므로, 이 값은 **상한**이다 — 서버가 창에 맞춰 줄일 수 있으나 늘리지는 않는다.
     max_tokens: int = Field(
@@ -1046,16 +1027,12 @@ class WritingGenerateRequest(BaseModel):
         description=(
             "Ceiling on the context-package (input) budget in tokens. The server "
             "may reduce it to fit the model's context window (R-a); never increased. "
-            "Distinct from output_length (output tokens)."
+            "The generation output ceiling is configured separately."
         ),
     )
-    # 증분 2 (D3=A): output-length preset (short|medium|long). The server maps it
-    # to output tokens (1024/2048/4096 by default). Distinct from ``max_tokens``,
-    # which is the input ContextPackage budget. Legacy clients omit it → short.
-    # `long` (4096) is single-generate only; it is not a knob on revise-and-gate.
+    # Preserved for request compatibility and the result-pad label.
     output_length: str = OutputLength.SHORT.value
-    # W3 Writing intent (§3.1). Generate must preserve this through sync scratch
-    # and async jobs so a later pad accept does not silently fall back to append.
+    # Keep the intended destination on the queued job for the result pad.
     intent: str = WritingIntent.APPEND_CURRENT.value
     next_unit: NextUnitBody | None = None
     # 현재 글 수정(task_type=revise_text, 오너 2026-12-02): 고칠 원문(선택 구간 또는

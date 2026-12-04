@@ -58,8 +58,7 @@ class BillableAction:
 
 #: 유료 동작 전수. 순서는 제품 흐름(글쓰기 → 분석 → 검색) 순.
 BILLABLE_ACTIONS: tuple[BillableAction, ...] = (
-    # 이어쓰기. short 는 동기, medium/long 은 202 뒤 generation_worker 가 실행한다 —
-    # **어느 쪽이든 요청 1건이 1회**이고 워커 실행은 재차감하지 않는다(B5).
+    # 글 생성은 202로 접수하며 생성 워커가 성공한 요청을 1회 정산한다.
     BillableAction("writing_generate", "POST",
                    "/projects/{project_id}/writing/generate"),
     # Gate 단독 검사.

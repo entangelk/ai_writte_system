@@ -3,6 +3,8 @@
 상태: `Resolved` (오너 결정 Q1=생성만[Gate 다음 slice]·Q2=평문 프로즈[서비스 래핑]. D3~D7은 코드베이스 패턴에서 도출)
 관련: Phase 5 `plans/05-writing-ai.md` §74 착수 결정·아이디에이션 `docs/writing_agent_prompt.md`·Phase 4 ContextPackage(`context_search/models.py`)·1-turn Gateway 패턴(`analysis/compare_judge.py`·`gateway_provider.py`)·budget(`plans/flat-loop-gate.md` writing_generate 1/120s/1024/no tool)
 
+> **2026-12-04 개정** — [SoT v1.9.0](../system-contract-sot.md#계약-변경-이력)은 글 생성 전부를 백그라운드에 접수하고 출력 상한을 공통 15,000토큰으로 설정한다. `output_length`는 이어쓰기 분량 지시를 전달한다. 아래에는 최초 결정과 검증 이력을 보존한다.
+
 ## Decision needed
 
 Phase 5(Writing AI)는 순차 계획상 Phase 6보다 앞이지만 미구현이다(`agent_loop/registry.py`에 `WRITING_GENERATE` 프로파일만 존재, 실제 생성 서비스 없음). 입력 인프라(ContextPackage·Gate·Gateway)는 준비됐다. 첫 slice로 무엇을 어떤 형식으로 만들지가 blocking.
