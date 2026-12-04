@@ -180,6 +180,7 @@
 
 - **정본 기억 수동 수정 잔여**: `PUT /memory/{id}` 는 보관 프로젝트를 409 로 막지만 sibling 승격 경로(`POST /analysis/candidates/{id}/promote`, `routers/analysis.py:302`)에는 보관 가드가 없다 — 일관성을 원하면 그 경로에 같은 가드를 여는 소결정이 필요하다. 되돌리기·폐기·수동 신규 생성·근거 인용문 본문 표시는 [`canonical-memory-manual-edit-decisions.md`](docs/plans/canonical-memory-manual-edit-decisions.md) "승인 전 보류"가 정본이다.
 - **그룹 승인 진행 표시**: 경과 시간은 실제 처리 진행률이 아니다. 서버 진행 계약 없이 완료 건수를 추정하지 말 것. 개별 confirm 후 과거 패스의 failed 표시와 현재 후보 상태를 구분하는 후속 UX는 남아 있다. 근거는 [`2026-10-05 work_log.md`](docs/daily_logs/2026-10-05/work_log.md).
+- **⚠️ 그룹 승인 비동기 잡 — 세부 결정 대기(2026-12-04)**: 동기 승인이 LLM 지연으로 프록시 100초를 넘겨 배포에서 524가 났다. 오너는 비동기 잡 방향을 확정했다. 실행 위치·API·재시도·진행 표시(D1~D4, 추천 전부 A)는 [`identity-group-approval-async-job-decisions.md`](docs/plans/identity-group-approval-async-job-decisions.md)에서 오너 확정을 받은 뒤 착수한다. 같은 날 분석 실행(`…/jobs/{id}/run`)도 499를 냈다. 이 경로는 별도 브리프 대상이다.
 - **다음 장면 초안 열기**: 버튼은 Scene metadata·순서만 저장하고 본문은 미저장 초안이다. 저장된 version은 이동용 생성문보다 우선한다. scratch는 원본에 남긴다. Scene 생성과 순서 변경은 별도 API라 후자 실패 뒤 같은 화면의 재시도는 이미 만든 Scene을 재사용해야 한다. 새로고침/생성 응답 유실을 넘는 생성 멱등은 보장하지 않는다. 채택 제거 결정과 별개이며 accept를 호출하지 말 것. 계약은 `docs/plans/chapter-scene-hierarchy-decisions.md` §2026-10-05.
 - **프론트 변경 확인**: 이미 열어 둔 화면은 교체 전 JS를 실행할 수 있다. 새 안내나 다음 장면 버튼이 보이지 않으면 새로고침해 최신 화면을 읽는다. 원본 scratch가 있으므로 버튼을 얻기 위한 재생성은 필요 없다.
 

@@ -6,7 +6,7 @@
 
 서비스 경계와 확정된 계약을 먼저 볼 때는 [`../system-contract-sot.md`](../system-contract-sot.md)를 정본 SoT로 사용한다. 이 인덱스는 Phase별 세부 계획과 **모든 착수 결정 브리프**를 찾는 자리다.
 
-> **브리프를 찾고 있다면 아래 "전체 인덱스"에서 트랙으로 좁힌다.** 이 디렉터리의 대다수(145개 중 122개)는
+> **브리프를 찾고 있다면 아래 "전체 인덱스"에서 트랙으로 좁힌다.** 이 디렉터리의 대다수(146개 중 123개)는
 > `*-decisions.md` 착수 결정 브리프이며, **오너 결정의 근거 기록**이다. 파일명 접두 체계는 이미 무너져
 > 있고(`00`~`07` 계열 + 접두 없는 최근 것들) 파일명만으로는 트랙을 알 수 없다 — 그래서 아래는 **접두가
 > 아니라 트랙으로** 묶었다. 디렉터리 재편은 아직 결정되지 않은 별개 사안이다(HANDOFF 추적 부채).
@@ -80,6 +80,7 @@
 | [`pending-candidate-identity-grouping-slice4-activity-log-decisions.md`](pending-candidate-identity-grouping-slice4-activity-log-decisions.md) | Slice 4 착수 브리프 — 그룹 거절의 활동 로그 모양 | **확정 — A 채택**(2026-09-04, 그룹 행 1줄·변경 시에만) |
 | [`pending-candidate-identity-grouping-slice5-approval-orchestration-decisions.md`](pending-candidate-identity-grouping-slice5-approval-orchestration-decisions.md) | Slice 5 착수 브리프 — 그룹 승인 오케스트레이션(요청 면·멤버 상태·그룹 행·실패 격리) | **확정 — D1=A·D2=A·D3=A·D4=A 채택**(2026-09-04) |
 | [`pending-candidate-identity-grouping-slice6-grouped-inbox-ui-decisions.md`](pending-candidate-identity-grouping-slice6-grouped-inbox-ui-decisions.md) | Slice 6 착수 브리프 — grouped Inbox UI 가 읽을 것이 없다(승인 `expected_revision` 조달 · `uncertain` 표시) | **확정 — D1=A·D2=B 채택**(2026-09-06, `group_revision` 추가 · uncertain 표시 유예) |
+| [`identity-group-approval-async-job-decisions.md`](identity-group-approval-async-job-decisions.md) | 그룹 승인을 비동기 잡으로 — 동기 승인이 LLM 지연으로 프록시 100초를 넘겨 524(실행 위치·API·재시도·진행 표시) | **Proposed — 방향 확정(비동기 잡, 2026-12-04) · D1~D4 오너 결정 대기** |
 
 ### Phase 3 — 파생 색인
 
