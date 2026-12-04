@@ -37,6 +37,7 @@ from services.application.app.quota.billable_actions import (
 _APP_ROOT = Path(__file__).resolve().parents[1] / "services" / "application" / "app"
 _GENERATION_WORKER = _APP_ROOT / "writing" / "generation_worker.py"
 _GROUP_APPROVAL_RUNNER = _APP_ROOT / "analysis" / "identity_group_approval_runner.py"
+_ANALYSIS_RUN_WORKER = _APP_ROOT / "analysis" / "run_worker.py"
 
 
 def _route_bodies(app) -> dict[tuple[str, str], str]:
@@ -118,7 +119,18 @@ class BillableActionInventoryTest(unittest.TestCase):
             ("/projects/{project_id}/analysis/review-inbox/groups/{group_id}"
              "/approve", "post"),
         })
-        enqueues = enqueues_generation | enqueues_group_approval
+        # 분석 실행·최종 저장(2026-12-04 분석 실행 비동기 잡 D1=A)도 같은 축이다.
+        enqueues_analysis_run = {
+            operation
+            for operation, body in self.bodies.items()
+            if "analysis.request_run(" in body
+        }
+        self.assertEqual(enqueues_analysis_run, {
+            ("/projects/{project_id}/analysis/jobs/{job_id}/run", "post"),
+            ("/projects/{project_id}/drafts/{draft_id}/finalize", "post"),
+        })
+        enqueues = (enqueues_generation | enqueues_group_approval
+                    | enqueues_analysis_run)
         self.assertTrue(opens_scope.isdisjoint(enqueues))
         self.assertEqual(opens_scope | enqueues, set(BILLABLE_OPERATIONS))
 
@@ -194,6 +206,14 @@ class SameLogicalRequestTest(unittest.TestCase):
         self.assertIn("project_id=job.project_id", source)
         self.assertIn("correlation_id=job.group_id", source)
 
+    def test_the_analysis_run_worker_is_observed_under_the_job(self) -> None:
+        # 2026-12-04 분석 실행 비동기 잡: 추출·판정도 route 밖(워커)으로 갔다. 상관키는
+        # 종전 route 와 같은 job_id 다(분석 버튼·최종 저장 공통).
+        source = _ANALYSIS_RUN_WORKER.read_text(encoding="utf-8")
+        self.assertIn("llm_call_scope(", source)
+        self.assertIn("project_id=run.project_id", source)
+        self.assertIn("correlation_id=run.job_id", source)
+
     def test_retrying_a_failed_generation_is_not_a_new_billable_request(self) -> None:
         # 실패한 job 재시도는 회원이 결과를 아직 못 받은 같은 요청의 재실행이다.
         # 이 경로를 표에 넣으면 실패를 회원에게 청구하게 된다.
@@ -253,9 +273,10 @@ class BillableActionObservabilityCoverageTest(unittest.TestCase):
         "analysis_compare": (
             "tests.test_llm_call_sites", "EndpointOpensAScopeTest",
             "test_compare_endpoint_scopes_the_whole_job"),
+        # 2026-12-04(D5=A): scope 는 워커가 연다 — 요청을 구동해 감사를 읽는 셀로.
         "draft_finalize": (
-            "tests.test_billable_actions", "BillableActionObservabilityCoverageTest",
-            "test_finalize_endpoint_opens_the_analysis_scope"),
+            "tests.test_final_save_analysis", "FinalizeAnalysisIsObservedTest",
+            "test_the_worker_records_the_finalize_analysis_under_the_job"),
         "context_search": (
             "tests.test_llm_call_sites", "EndpointOpensAScopeTest",
             "test_context_search_endpoint_scopes_the_planner"),
@@ -267,11 +288,6 @@ class BillableActionObservabilityCoverageTest(unittest.TestCase):
             "유료 동작과 관측 셀 대응표가 갈라졌다 — 새 동작을 추가했으면 그 동작의 "
             "레코드가 남는 것을 단정하는 셀도 함께 지목한다",
         )
-
-    def test_finalize_endpoint_opens_the_analysis_scope(self) -> None:
-        operation = ("/projects/{project_id}/drafts/{draft_id}/finalize", "post")
-        body = _route_bodies(create_app())[operation]
-        self.assertIn("llm_call_scope(", body)
 
     def test_every_named_observability_cell_exists(self) -> None:
         # 셀 이름을 문자열로 들고 있으므로, 그 셀이 개명·삭제되면 표가 조용히

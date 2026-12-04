@@ -41,6 +41,7 @@ from services.application.app.indexing.service import (
     PROJECTS_COLLECTION,
 )
 from services.application.app.main import create_app
+from services.application.app.memory.models import PromotionMode
 from services.application.app.memory.service import (
     InMemoryMemoryRepository,
     MemoryReindexEnqueueFailed,
@@ -54,6 +55,22 @@ except ModuleNotFoundError:  # pragma: no cover - the driver is present in CI
 from services.llm_gateway.app.errors import ProviderError, ProviderErrorCode
 from services.llm_gateway.app.provider import FakeLLMProvider, GenerationResult
 from tests.auth_support import authenticate
+
+
+def _run_analysis(client, project_id, job_id, **kwargs):
+    """분석 실행(2026-12-04 브리프 D4=A): POST 202 접수 → 워커 → GET 실행 상태.
+
+    실행 실패의 얼굴은 HTTP 상태가 아니라 실행 상태의 ``job.failure_reason`` 이다.
+    """
+    path = f"/projects/{project_id}/analysis/jobs/{job_id}/run"
+    accepted = client.post(path, **kwargs)
+    assert accepted.status_code == 202, accepted.text
+    worker = client._app.state.analysis_run_worker
+    while asyncio.run(worker.run_next()) is not None:
+        pass
+    state = client.get(path)
+    assert state.status_code == 200, state.text
+    return state.json()
 
 
 class TestClient:
@@ -1083,26 +1100,27 @@ class ApplicationApiTest(unittest.TestCase):
             json={"snapshot_id": "snapshot-1", "idempotency_key": "analysis-run-1"},
         ).json()
 
-        response = client.post(
+        accepted = client.post(
             f"/projects/{project['id']}/analysis/jobs/{created['job']['id']}/run"
         )
+        # 접수는 실행하지 않는다 — runner 는 워커가 돌 때 처음 불린다.
+        self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(accepted.json()["status"], "queued")
+        self.assertEqual(accepted.json()["job"]["status"], "pending")
+        self.assertEqual(runner.calls, [])
 
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertFalse(body["idempotent_replay"])
+        body = _run_analysis(client, project["id"], created["job"]["id"])
+
+        self.assertEqual(body["status"], "done")
+        self.assertIsNone(body["error"])
         self.assertEqual(body["job"]["status"], "succeeded")
-        self.assertEqual(len(body["candidates"]), 1)
-        self.assertEqual(
-            body["candidates"][0]["candidate_type"],
-            "character_observation",
-        )
+        self.assertEqual(body["candidate_count"], 1)
         self.assertEqual(runner.calls, [created["job"]["id"]])
-        self.assertEqual(
-            client.get(
-                f"/projects/{project['id']}/analysis/jobs/{created['job']['id']}/candidates"
-            ).json()["candidates"][0]["id"],
-            body["candidates"][0]["id"],
-        )
+        candidates = client.get(
+            f"/projects/{project['id']}/analysis/jobs/{created['job']['id']}/candidates"
+        ).json()["candidates"]
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["candidate_type"], "character_observation")
 
     def test_analysis_run_endpoint_uses_env_configured_default_runner(self):
         core_sot = CoreSotService(InMemoryCoreSotRepository())
@@ -1174,17 +1192,17 @@ class ApplicationApiTest(unittest.TestCase):
                 },
             ).json()["job"]
 
-            response = client.post(
-                f"/projects/{project['id']}/analysis/jobs/{job['id']}/run"
-            )
+            body = _run_analysis(client, project["id"], job["id"])
 
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertFalse(body["idempotent_replay"])
+        self.assertEqual(body["status"], "done")
         self.assertEqual(body["job"]["status"], "succeeded")
-        self.assertEqual(body["candidates"][0]["source_ref_ids"], [source_ref.id])
+        self.assertEqual(body["candidate_count"], 1)
+        candidates = client.get(
+            f"/projects/{project['id']}/analysis/jobs/{job['id']}/candidates"
+        ).json()["candidates"]
+        self.assertEqual(candidates[0]["source_ref_ids"], [source_ref.id])
         self.assertEqual(
-            body["candidates"][0]["payload"],
+            candidates[0]["payload"],
             {"name": "Mina", "observation": "Mina finds a hidden notebook."},
         )
         self.assertEqual(len(provider.requests), 1)
@@ -1197,15 +1215,8 @@ class ApplicationApiTest(unittest.TestCase):
             timeout_seconds=120.0,
             trust_env=False,
         )
-        fetched = client.get(
-            f"/projects/{project['id']}/analysis/jobs/{job['id']}/candidates"
-        )
-        self.assertEqual(
-            fetched.json()["candidates"][0]["id"],
-            body["candidates"][0]["id"],
-        )
 
-    def test_analysis_run_endpoint_replays_terminal_and_running_without_runner(self):
+    def test_analysis_run_endpoint_replays_terminal_and_closes_stranded_running(self):
         core_sot = CoreSotService(InMemoryCoreSotRepository())
         analysis = AnalysisService(InMemoryAnalysisRepository())
         client = TestClient(create_app(core_sot, analysis_service=analysis))
@@ -1246,19 +1257,27 @@ class ApplicationApiTest(unittest.TestCase):
             f"/projects/{project['id']}/analysis/jobs/{failed.id}/run"
         )
 
-        self.assertEqual(succeeded_replay.status_code, 200)
-        self.assertTrue(succeeded_replay.json()["idempotent_replay"])
+        # 끝난 잡은 재실행하지 않고 현재 상태를 ``done`` 으로 돌려준다(종전 replay).
+        self.assertEqual(succeeded_replay.status_code, 202)
+        self.assertEqual(succeeded_replay.json()["status"], "done")
         self.assertEqual(succeeded_replay.json()["job"]["status"], "succeeded")
-        self.assertEqual(running_replay.status_code, 200)
-        self.assertTrue(running_replay.json()["idempotent_replay"])
-        self.assertEqual(running_replay.json()["job"]["status"], "running")
-        self.assertEqual(failed_replay.status_code, 200)
-        self.assertTrue(failed_replay.json()["idempotent_replay"])
+        self.assertEqual(succeeded_replay.json()["candidate_count"], 0)
+        self.assertEqual(failed_replay.status_code, 202)
+        self.assertEqual(failed_replay.json()["status"], "done")
         self.assertEqual(failed_replay.json()["job"]["status"], "failed")
         self.assertEqual(
             failed_replay.json()["job"]["failure_reason"],
             "provider_error",
         )
+        # D3=A: 활성 요청 없이 running 에 멈춘 잡은 접수되고, 워커가 다시 돌리지
+        # 않고 ``interrupted`` 로 닫는다 — runner 가 없어도(재실행이 아니므로).
+        self.assertEqual(running_replay.status_code, 202)
+        self.assertEqual(running_replay.json()["status"], "queued")
+        closed = _run_analysis(client, project["id"], running.id)
+        self.assertEqual(closed["status"], "done")
+        self.assertEqual(closed["job"]["status"], "failed")
+        self.assertEqual(closed["job"]["failure_reason"], "interrupted")
+        self.assertIsNone(closed["candidate_count"])
 
     def test_analysis_retry_endpoint_resets_only_failed_job_in_place(self):
         core_sot = CoreSotService(InMemoryCoreSotRepository())
@@ -1405,14 +1424,17 @@ class ApplicationApiTest(unittest.TestCase):
             idempotency_key="analysis-run-1",
         ).job
 
-        failed = client.post(f"/projects/{project['id']}/analysis/jobs/{job.id}/run")
+        # D4=A: 실행 실패는 응답 코드가 아니라 실행 상태의 잡이 말한다(종전 400).
+        state = _run_analysis(client, project["id"], job.id)
         fetched = client.get(f"/projects/{project['id']}/analysis/jobs/{job.id}")
 
-        self.assertEqual(failed.status_code, 400)
+        self.assertEqual(state["status"], "done")
+        self.assertIsNone(state["error"])
+        self.assertEqual(state["job"]["failure_reason"], "schema_invalid")
         self.assertEqual(fetched.json()["status"], "failed")
         self.assertEqual(fetched.json()["failure_reason"], "schema_invalid")
 
-    def test_analysis_run_endpoint_maps_duplicate_conflict_to_409(self):
+    def test_analysis_run_records_duplicate_conflict_on_the_job(self):
         core_sot = CoreSotService(InMemoryCoreSotRepository())
         analysis = AnalysisService(InMemoryAnalysisRepository())
         client = TestClient(
@@ -1429,14 +1451,17 @@ class ApplicationApiTest(unittest.TestCase):
             idempotency_key="analysis-run-1",
         ).job
 
-        failed = client.post(f"/projects/{project['id']}/analysis/jobs/{job.id}/run")
+        # D4=A: 실행 실패는 응답 코드가 아니라 실행 상태의 잡이 말한다(종전 409).
+        state = _run_analysis(client, project["id"], job.id)
         fetched = client.get(f"/projects/{project['id']}/analysis/jobs/{job.id}")
 
-        self.assertEqual(failed.status_code, 409)
+        self.assertEqual(state["status"], "done")
+        self.assertIsNone(state["error"])
+        self.assertEqual(state["job"]["failure_reason"], "duplicate_conflict")
         self.assertEqual(fetched.json()["status"], "failed")
         self.assertEqual(fetched.json()["failure_reason"], "duplicate_conflict")
 
-    def test_analysis_run_endpoint_maps_provider_exception_to_502(self):
+    def test_analysis_run_records_provider_exception_on_the_job(self):
         core_sot = CoreSotService(InMemoryCoreSotRepository())
         analysis = AnalysisService(InMemoryAnalysisRepository())
         client = TestClient(
@@ -1453,20 +1478,22 @@ class ApplicationApiTest(unittest.TestCase):
             idempotency_key="analysis-run-1",
         ).job
 
-        failed = client.post(f"/projects/{project['id']}/analysis/jobs/{job.id}/run")
+        # D4=A: 실행 실패는 응답 코드가 아니라 실행 상태의 잡이 말한다(종전 502).
+        state = _run_analysis(client, project["id"], job.id)
         fetched = client.get(f"/projects/{project['id']}/analysis/jobs/{job.id}")
 
-        self.assertEqual(failed.status_code, 502)
+        self.assertEqual(state["status"], "done")
+        self.assertIsNone(state["error"])
+        self.assertEqual(state["job"]["failure_reason"], "provider_error")
         self.assertEqual(fetched.json()["status"], "failed")
         self.assertEqual(fetched.json()["failure_reason"], "provider_error")
 
-    def test_analysis_run_endpoint_maps_real_provider_error_to_502(self):
-        # Tracked debt #8 lock: a real Gateway ProviderError re-raised by the
-        # runner (not just a generic RuntimeError) hits the endpoint's explicit
-        # ``except ProviderError`` branch → 502, and the job stays failed with
-        # failure_reason=provider_error. Under-strict: removing both the
-        # explicit branch and the generic catch re-fails this via an unhandled
-        # 500.
+    def test_analysis_run_records_real_provider_error_on_the_job(self):
+        # Tracked debt #8 lock, moved to the worker (2026-12-04 D4=A): a real
+        # Gateway ProviderError re-raised by the runner (not just a generic
+        # RuntimeError) is swallowed by the worker because the job already
+        # says failed(provider_error). Under-strict: letting it escape leaves
+        # the run request ``running`` and this cell's ``done`` fails.
         core_sot = CoreSotService(InMemoryCoreSotRepository())
         analysis = AnalysisService(InMemoryAnalysisRepository())
         client = TestClient(
@@ -1483,14 +1510,17 @@ class ApplicationApiTest(unittest.TestCase):
             idempotency_key="analysis-run-1",
         ).job
 
-        failed = client.post(f"/projects/{project['id']}/analysis/jobs/{job.id}/run")
+        # D4=A: 실행 실패는 응답 코드가 아니라 실행 상태의 잡이 말한다(종전 502).
+        state = _run_analysis(client, project["id"], job.id)
         fetched = client.get(f"/projects/{project['id']}/analysis/jobs/{job.id}")
 
-        self.assertEqual(failed.status_code, 502)
+        self.assertEqual(state["status"], "done")
+        self.assertIsNone(state["error"])
+        self.assertEqual(state["job"]["failure_reason"], "provider_error")
         self.assertEqual(fetched.json()["status"], "failed")
         self.assertEqual(fetched.json()["failure_reason"], "provider_error")
 
-    def test_analysis_run_endpoint_maps_snapshot_not_found_to_404(self):
+    def test_analysis_run_records_snapshot_not_found_on_the_job(self):
         core_sot = CoreSotService(InMemoryCoreSotRepository())
         analysis = AnalysisService(InMemoryAnalysisRepository())
         client = TestClient(
@@ -1507,10 +1537,13 @@ class ApplicationApiTest(unittest.TestCase):
             idempotency_key="analysis-run-1",
         ).job
 
-        failed = client.post(f"/projects/{project['id']}/analysis/jobs/{job.id}/run")
+        # D4=A: 실행 실패는 응답 코드가 아니라 실행 상태의 잡이 말한다(종전 404).
+        state = _run_analysis(client, project["id"], job.id)
         fetched = client.get(f"/projects/{project['id']}/analysis/jobs/{job.id}")
 
-        self.assertEqual(failed.status_code, 404)
+        self.assertEqual(state["status"], "done")
+        self.assertIsNone(state["error"])
+        self.assertEqual(state["job"]["failure_reason"], "snapshot_not_found")
         self.assertEqual(fetched.json()["status"], "failed")
         self.assertEqual(fetched.json()["failure_reason"], "snapshot_not_found")
 
@@ -2614,8 +2647,12 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
         ("/projects/{project_id}/analysis/jobs/{job_id}/retry", "post"):
             {"401", "402", "403", "404", "409", "429", "503"},
         # 402/429: Slice 8.3 quota enforcement (Q5=B) — billable operation.
+        # 2026-12-04 D4=A: 202 접수 — 실행 실패(400·409·502)는 잡의 failure_reason
+        # 으로 옮겨 갔고, 접수 전 판정(404·runner 미구성 503)과 과금 얼굴이 남는다.
         ("/projects/{project_id}/analysis/jobs/{job_id}/run", "post"):
-            {"401", "402", "403", "429", "400", "404", "409", "502", "503"},
+            {"401", "402", "403", "429", "404", "503"},
+        ("/projects/{project_id}/analysis/jobs/{job_id}/run", "get"):
+            {"401", "403", "404", "503"},
         ("/projects/{project_id}/analysis/jobs/{job_id}/auto-promote", "post"):
             {"401", "403", "404", "503"},
         ("/projects/{project_id}/analysis/jobs/{job_id}/context", "post"):
@@ -2679,7 +2716,7 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
                 if code not in ("200", "202", "204", "422")}
 
     def test_declared_error_statuses_match_the_lock_list(self):
-        self.assertEqual(len(self.EXPECTED), 25)
+        self.assertEqual(len(self.EXPECTED), 26)  # 2026-12-04: GET …/run
         for (path, method), expected in self.EXPECTED.items():
             with self.subTest(path=path, method=method):
                 self.assertEqual(self._declared(path, method), expected)
@@ -2806,24 +2843,29 @@ class AnalysisErrorBodyExactKeyTest(unittest.TestCase):
         )
 
     def test_502_body(self):
-        core_sot = CoreSotService(InMemoryCoreSotRepository())
-        analysis = AnalysisService(InMemoryAnalysisRepository())
-        client = TestClient(
-            create_app(
-                core_sot,
-                analysis_service=analysis,
-                analysis_runner=_ApiProviderErrorRunner(analysis),
-            )
+        # 분석 실행은 2026-12-04(D4=A)부터 202 로 접수만 해 502 를 내지 않는다.
+        # 이 트랙에 남은 502 생산자는 compare(판정 provider 실패)다.
+        from tests.test_analysis_compare_api import (
+            _ProviderErrorJudge, _build, _seed_candidate,
         )
-        project = client.post("/projects", json={"name": "Novel"}).json()
-        job = analysis.create_job(
-            project_id=project["id"],
-            snapshot_id="snapshot-1",
-            idempotency_key="analysis-1",
-        ).job
+
+        client, analysis, memory, project_id = _build(judge=_ProviderErrorJudge())
+        _job, prior = _seed_candidate(
+            analysis, project_id=project_id, logical_key="prior",
+            payload={"name": "Ariel", "observation": "brave"},
+        )
+        memory.promote_candidate(
+            project_id=project_id, candidate=prior,
+            mode=PromotionMode.MANUAL,
+        )
+        job, _candidate = _seed_candidate(
+            analysis, project_id=project_id, logical_key="cur",
+            payload={"name": "Ariel", "observation": "braver"},
+        )
 
         self._assert_detail_only(
-            client.post(f"/projects/{project['id']}/analysis/jobs/{job.id}/run"), 502
+            client.post(f"/projects/{project_id}/analysis/jobs/{job.id}/compare"),
+            502,
         )
 
     def test_503_body(self):
@@ -3152,6 +3194,11 @@ class CanonicalStoreFailureHandlerTest(unittest.TestCase):
         # test_analysis_run_endpoint_maps_provider_exception_to_502 and
         # test_analysis_run_endpoint_maps_real_provider_error_to_502, which pin
         # provider failures at 502.
+        #
+        # 2026-12-04(D4=A): the run endpoint no longer runs the LLM or has a broad
+        # catch — the store failure from the project gate reaches the global
+        # storage handler's 503. The provider cells above moved to the job's
+        # failure_reason (``test_analysis_run_records_*_on_the_job``).
         class _ProjectGateFailingRepository(InMemoryCoreSotRepository):
             def get_project(self, *args, **kwargs):
                 raise _STORAGE_FAILURE(

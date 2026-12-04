@@ -212,6 +212,11 @@ async def _run_smoke(
         run_response = await client.post(
             f"/projects/{project['id']}/analysis/jobs/{job['id']}/run"
         )
+        # 2026-12-04(분석 실행 비동기 잡 D4=A): ``/run`` 은 접수만 한다. 이 스모크는
+        # 앱을 프로세스 안에서 돌리므로 배포의 워커 대신 같은 실행기를 직접 돈다.
+        worker = app.state.analysis_run_worker
+        while await worker.run_next() is not None:
+            pass
         final_job_response = await client.get(
             f"/projects/{project['id']}/analysis/jobs/{job['id']}"
         )

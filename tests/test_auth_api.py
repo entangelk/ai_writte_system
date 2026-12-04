@@ -2299,8 +2299,10 @@ class CombinedBoundaryMatrixTest(unittest.TestCase):
         # project tier 에 더해 81/112 가 됐다 — 읽기 전용이라 grant 도 통과한다.
         # 그룹 승인 비동기 잡(2026-12-04, SoT v1.9.1)의 진행 조회 GET 이 project
         # tier 에 1경로를 더해 82/113 이 됐다.
-        self.assertEqual(len(by_tier["project"]), 82)
-        self.assertEqual(len(tiers), 113)
+        # 분석 실행 비동기 잡(2026-12-04, SoT v1.9.2)의 실행 조회 GET 이 같은
+        # 이유로 83/114 를 만들었다.
+        self.assertEqual(len(by_tier["project"]), 83)
+        self.assertEqual(len(tiers), 114)
         # A project tier derived from dependencies must coincide with the path
         # shape; the reverse direction is locked by ProjectAuthorizationTest.
         for path, method in by_tier["project"]:

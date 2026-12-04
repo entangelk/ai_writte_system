@@ -17,6 +17,11 @@ from scripts.phase2a_deployed_e2e_smoke import (
 class DeployedPhase2ASmokeScriptTest(unittest.IsolatedAsyncioTestCase):
     async def test_run_deployed_smoke_prepares_source_refs_and_runs_job(self):
         calls = []
+        polls = []
+        sleeps = []
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
 
         async def handler(request):
             calls.append((request.method, request.url.path))
@@ -74,9 +79,24 @@ class DeployedPhase2ASmokeScriptTest(unittest.IsolatedAsyncioTestCase):
                 and request.url.path
                 == "/projects/project-1/analysis/jobs/analysis-job-1/run"
             ):
-                return _json_response(
-                    {"job": {"id": "analysis-job-1", "status": "succeeded"}}
-                )
+                # 2026-12-04 D4=A: 접수만 한다.
+                return httpx.Response(202, json={
+                    "status": "queued",
+                    "job": {"id": "analysis-job-1", "status": "pending"},
+                })
+            if (
+                request.method == "GET"
+                and request.url.path
+                == "/projects/project-1/analysis/jobs/analysis-job-1/run"
+            ):
+                polls.append(request.url.path)
+                status = "running" if len(polls) < 2 else "done"
+                return _json_response({
+                    "status": status,
+                    "job": {"id": "analysis-job-1",
+                            "status": "succeeded" if status == "done"
+                            else "running"},
+                })
             if (
                 request.method == "GET"
                 and request.url.path
@@ -113,9 +133,14 @@ class DeployedPhase2ASmokeScriptTest(unittest.IsolatedAsyncioTestCase):
             summary = await run_deployed_smoke(
                 client,
                 application_base_url="http://application",
+                sleep=fake_sleep,
             )
 
-        self.assertEqual(summary["run_http_status"], 200)
+        self.assertEqual(summary["run_http_status"], 202)
+        # 실행 조회가 done 이 될 때까지 기다렸다 — running 한 번 뒤 done.
+        self.assertEqual(len(polls), 2)
+        self.assertEqual(len(sleeps), 2)
+        self.assertEqual(summary["run_state"]["status"], "done")
         self.assertEqual(summary["final_job"]["status"], "succeeded")
         self.assertEqual(summary["candidate_count"], 1)
         self.assertEqual(

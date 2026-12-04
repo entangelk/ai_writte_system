@@ -323,7 +323,22 @@ class ChargeOnSuccessTest(unittest.TestCase):
 
 
 class ReplayIsNotWorkTest(unittest.TestCase):
-    """Q1-a=A — provider 를 안 부른 2xx 는 세지 않는다."""
+    """Q1-a=A — provider 를 안 부른 2xx 는 세지 않는다.
+
+    2026-12-04(분석 실행 비동기 잡 D6=A): ``/run`` 은 202 로 접수만 하고 차감은
+    워커가 한다. 규칙은 그대로다 — 워커도 "이번 실행이 잡을 성공시켰고 provider 를
+    불렀다"일 때만 요청이 받은 리터럴·키로 1행을 쓴다. 그래서 이 셀들은 접수와
+    워커를 함께 돈다.
+    """
+
+    def _run(self, client, path, **kwargs):
+        import asyncio  # noqa: PLC0415
+
+        response = client.post(path, **kwargs)
+        worker = client._app.state.analysis_run_worker
+        while asyncio.run(worker.run_next()) is not None:
+            pass
+        return response
 
     def _client(self, runner_calls: list):
         from services.application.app.analysis.service import (  # noqa: PLC0415
@@ -357,6 +372,18 @@ class ReplayIsNotWorkTest(unittest.TestCase):
             analysis_runner=_CallingRunner(analysis),
             quota_enforcement_service=enforcement,
         )
+        # 워커의 차감 다리는 회원을 한 번 읽는다(주 창이 가입일 기준) — 이 셀의
+        # 회원은 dependency override 로만 존재하므로 같은 회원을 돌려주는 조회를 준다.
+        from services.application.app.quota.enforcement import (  # noqa: PLC0415
+            AnalysisRunCharger,
+        )
+
+        class _Members:
+            def get_by_id(self, user_id):
+                return _USER if user_id == _USER.id else None
+
+        app.state.analysis_run_worker._charge = AnalysisRunCharger(  # noqa: SLF001
+            enforcement=enforcement, users=_Members()).charge
         client = _Client(app)
         project = client.post("/projects", json={"name": "Novel"}).json()
         job = client.post(
@@ -372,11 +399,11 @@ class ReplayIsNotWorkTest(unittest.TestCase):
         calls: list = []
         client, project_id, job_id, ledger, clock = self._client(calls)
         path = f"/projects/{project_id}/analysis/jobs/{job_id}/run"
-        first = client.post(path)
-        self.assertEqual(first.status_code, 200)
+        first = self._run(client, path)
+        self.assertEqual(first.status_code, 202)
         clock.advance(10)          # 잠금 최소 창을 넘긴다(재는 것은 잠금이 아니다)
-        replay = client.post(path)
-        self.assertEqual(replay.status_code, 200)
+        replay = self._run(client, path)
+        self.assertEqual(replay.status_code, 202)
         self.assertEqual(len(calls), 1, "replay 가 러너를 다시 돌렸다")
         # under/over 양방향이 한 줄에 있다: 첫 실행은 **반드시** 세고, replay 는
         # **반드시** 안 센다.
@@ -387,8 +414,23 @@ class ReplayIsNotWorkTest(unittest.TestCase):
         # 새 값으로 우회할 수 없다는 점이 두 번째 방어다.
         calls: list = []
         client, project_id, job_id, ledger, _clock = self._client(calls)
-        client.post(f"/projects/{project_id}/analysis/jobs/{job_id}/run")
+        self._run(client, f"/projects/{project_id}/analysis/jobs/{job_id}/run")
         self.assertEqual(_rows(ledger)[0].dedupe_key, job_id)
+        # 워커가 쓰는 리터럴도 요청 경로의 것 그대로다(원장 리터럴 무변 — 브리프).
+        self.assertEqual(_rows(ledger)[0].action, "analysis_extract")
+
+    def test_the_accepted_run_is_not_charged_until_the_worker_succeeds(self):
+        # D6=A 양방향. under-strict: 접수(202)에서 세면 워커 전 원장에 행이 있다.
+        # over-strict: 워커 성공 뒤에도 안 세면 둘째 단정이 실패한다.
+        calls: list = []
+        client, project_id, job_id, ledger, _clock = self._client(calls)
+        accepted = client.post(
+            f"/projects/{project_id}/analysis/jobs/{job_id}/run")
+        self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(_rows(ledger), [])
+        import asyncio  # noqa: PLC0415
+        asyncio.run(client._app.state.analysis_run_worker.run_next())  # noqa: SLF001
+        self.assertEqual(len(_rows(ledger)), 1)
 
 
 class _ProviderRequest:

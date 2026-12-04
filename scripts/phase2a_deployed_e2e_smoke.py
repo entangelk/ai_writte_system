@@ -47,6 +47,9 @@ async def run_deployed_smoke(
     client: httpx.AsyncClient,
     *,
     application_base_url: str,
+    run_wait_seconds: float = 1800.0,
+    poll_interval_seconds: float = 3.0,
+    sleep=asyncio.sleep,
 ) -> dict[str, Any]:
     raw_text = (
         "민아는 파란 편지를 발견했다.\n\n"
@@ -88,9 +91,21 @@ async def run_deployed_smoke(
         )
     )
     job = job_created["job"]
-    run_response = await client.post(
-        f"/projects/{project['id']}/analysis/jobs/{job['id']}/run"
-    )
+    run_path = f"/projects/{project['id']}/analysis/jobs/{job['id']}/run"
+    run_response = await client.post(run_path)
+    # 2026-12-04(분석 실행 비동기 잡 D4=A): ``/run`` 은 202 로 접수만 한다 — 실행
+    # 조회가 ``done`` 이 될 때까지(정체성 판정까지 끝날 때까지) 기다린다.
+    run_state = _safe_json(run_response)
+    waited = 0.0
+    while (
+        run_response.status_code == 202
+        and isinstance(run_state, dict)
+        and run_state.get("status") != "done"
+        and waited < run_wait_seconds
+    ):
+        await sleep(poll_interval_seconds)
+        waited += poll_interval_seconds
+        run_state = _safe_json(await client.get(run_path))
     final_job_response = await client.get(
         f"/projects/{project['id']}/analysis/jobs/{job['id']}"
     )
@@ -115,6 +130,7 @@ async def run_deployed_smoke(
         ],
         "run_http_status": run_response.status_code,
         "run_response": _safe_json(run_response),
+        "run_state": run_state,
         "final_job": final_job,
         "candidates": candidates,
         "candidate_count": len(candidates),

@@ -438,7 +438,20 @@ class RunEndpointOpensAScopeTest(unittest.TestCase):
     extractor is useless unless ``/analysis/jobs/{id}/run`` actually opens one
     around the runner. Removing the ``with llm_call_scope(...)`` in main.py
     would leave every unit test above green — this is the one that bites.
+
+    2026-12-04(D4=A): the endpoint only enqueues; the scope moved with the
+    runner call into the analysis run worker. These cells drive the endpoint
+    *and* the worker the deployment runs (``app.state.analysis_run_worker``).
     """
+
+    def _run(self, client, path):
+        import asyncio  # noqa: PLC0415
+
+        response = client.post(path)
+        worker = client.app.state.analysis_run_worker
+        while asyncio.run(worker.run_next()) is not None:
+            pass
+        return response
 
     def _client(self, runner, audit):
         from tests.auth_support import (  # noqa: PLC0415
@@ -486,10 +499,10 @@ class RunEndpointOpensAScopeTest(unittest.TestCase):
         client, project_id, job_id = self._client(
             self._runner_factory(provider), audit)
 
-        response = client.post(
-            f"/projects/{project_id}/analysis/jobs/{job_id}/run")
+        response = self._run(
+            client, f"/projects/{project_id}/analysis/jobs/{job_id}/run")
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 202)
         calls = audit.list_calls(project_id)
         self.assertEqual(len(calls), 1)
         # correlation_id is the job: every call made while running it groups here.
@@ -508,8 +521,8 @@ class RunEndpointOpensAScopeTest(unittest.TestCase):
             self._runner_factory(provider), audit)
         path = f"/projects/{project_id}/analysis/jobs/{job_id}/run"
 
-        self.assertEqual(client.post(path).status_code, 200)
-        self.assertEqual(client.post(path).status_code, 200)
+        self.assertEqual(self._run(client, path).status_code, 202)
+        self.assertEqual(self._run(client, path).status_code, 202)
 
         self.assertEqual(len(audit.list_calls(project_id)), 1)
 
