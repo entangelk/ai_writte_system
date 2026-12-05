@@ -97,6 +97,40 @@
 - 검증: backend 전수 **3245 passed / 1 skipped / 4511 subtests** · frontend vitest **556 passed** · `tsc -b` 통과(순차 실행).
 - 확인만 하고 손대지 않은 것: 승인된 정본은 같은 `validate_candidate_payload` 를 써서 `horizon`·`answer` 를 받는다(문제 없음). 비교 실행 run 10회 중 4회가 판정 상한 20(감사 행 21·22 는 repair 포함)에 닿았다 — 이월 큐는 v1.9.5 실행 수치를 보고 정한다.
 
+### 9. 코퍼스 재실행 — v1.9.3 1~20화 · v1.9.6 1~30화 (2026-12-05~06)
+
+- 12시간 창 안에 둘을 넣으려고 v1.9.3 비교 실행은 **20화에서 멈췄다**(남은 분석 요청 1건을 닫음). v1.9.6 은 깨끗한 HEAD(`a3060d0b`)로 재빌드해 새 프로젝트 1~30화, 실패 0.
+
+| 항목 | 이전(v1.9.2) | v1.9.3 | v1.9.6 |
+|---|---|---|---|
+| 화당 평균 (2~20화) | 20.8분 | 15.6분 | **10.4분** (2~30화 10.2분) |
+| run 당 판정 행 | 상한 20 에 붙음 | 10 run 중 4 회 20 이상 | 최대 18, **상한 도달 0/29** |
+| 검토함 20화 / 30화 | 140 / 202 | 141 / — | 140 / 205 |
+| 이름 갈래 `나`·`주인공`·괄호 | 4 | 0 | 1 (`주인공`, 2·3·7화 — 이름이 드러나기 전) |
+| 사건 판정 different | 100 (30화) | 153 (20화) | 54 (30화) · same 9 |
+| 떡밥 그룹 | 0 | 2 | 3 (전부 회수 연결) |
+
+- **회수 연결이 실제로 붙었다.** 떡밥 17개 중 답 4개, 그중 3개가 `extractor_resolution` 으로 원래 떡밥과 묶였다(1→2화, 8→22화, 19→20화). 셋 다 질문·답이 원문과 맞다. 나머지 1개는 같은 화에서 묻고 답한 떡밥.
+- **horizon 은 셋 중 하나만 맞았다** — 1→2화에 풀린 떡밥을 `long`, 14화 뒤에 풀린 떡밥을 `short` 로 붙였다. 오너 우려("AI 가 장기/단기를 정확히 판단 못 할 수 있다")가 데이터로 확인됐다 — 길이는 회수 간격으로 계산하는 것이 맞다(타임라인 Next steps).
+- **사건 same 9건은 대부분 인접 화에 걸친 같은 일**(3→4화 연행, 22→23화 재검사 등). 최근접 1개로 줄여도 중복은 잡힌다.
+- **인물 그룹 contradicted 2개는 판정기 오독**이었다: 같은 주인공의 정체 관찰을 다른 특성(취향·장비·과거)과 비교하며 "동일 인물을 가리키고 있으나 다른 특성이라 다르다"로 판정했다 — §10.
+
+### 10. 정체성 판정 프롬프트 v3 (SoT v1.9.7, 2026-12-06)
+
+- §9 의 contradicted 원인. v2 는 인물 관찰의 판정 대상이 관찰 내용이 아니라 사람이라는 것을 말하지 않았다. `identity_judge.py` v2 동결 + v3 현행(타입별 "같다" 정의), 시드는 v1·v2·v3 순.
+- 테스트 `tests/test_prompt_templates.py`: v2 다이제스트 핀(`_IMMUTABLE_JUDGE_DIGESTS`), 현행 버전 리터럴 v3, `test_identity_v3_judges_the_person_not_the_observation`, 재시드 셀이 v2 재생도 단정.
+- **실측(스테이징 아닌 로컬 스택, 실 게이트웨이)**: v1.9.6 코퍼스 프로젝트의 판정 쌍 70개(인물 different 11·uncertain 6 전부 + same 12, 사건 same 9 전부 + different 12, 떡밥 different 15)를 v3 본문으로 다시 판정. 스크립트는 scratchpad(저장소 밖), 컨테이너 안에서 실행.
+
+| 타입 · v2 판정 | v3 결과 |
+|---|---|
+| 인물 different 11 | same 9 · different 1(정체에 대한 두 관찰을 양립 불가로 봄) · 파싱 실패 1 |
+| 인물 uncertain 6 | same 6 |
+| 인물 same 12 | same 11 · 파싱 실패 1 |
+| 사건 same 9 | same 5 · different 4(합의→실행, 방문→요청→거래, 탈출 시도→추격 제압 — 다음 단계) |
+| 사건 different 12 · 떡밥 different 15 | 전부 유지 |
+
+- 파싱 실패 2건(비-JSON 응답)은 운영 경로라면 repair 1회가 받는다. 프로브는 repair 없이 1회만 불렀다.
+
 ## Mutation testing
 
 체크포인트 커밋 뒤 변이 → `git checkout -- services` 복구 → `git status --short` 빈 것 확인.
@@ -142,6 +176,13 @@ v1.9.6 (각 체크포인트 뒤):
 | 22 | repair 가 없는 키도 만듦(over-strict) | `_repair_request` | `test_a_request_without_lists_repairs_without_them` 외 기존 repair 셀 4 |
 | 23·24 | 판정기 repair 프롬프트 rationale 줄 원복(각각) | `identity_judge.py`·`compare_judge.py` | `RepairRationaleLanguageTest`(subtest) |
 
+v1.9.7:
+
+| # | 변이 | 위치 | 실패한 셀 |
+|---|---|---|---|
+| 25 | v3 의 타입별 안내 블록 삭제 | `identity_judge.py` | `test_identity_v3_judges_the_person_not_the_observation` |
+| 26 | 동결 v2 본문에 안내 역수입 | 같은 파일 | 같은 셀 · `test_shipped_judge_template_bodies_are_immutable`(v2 다이제스트 subtest) |
+
 ## Issues found
 
 - **이월은 일어나지 않는다**(원인 ②). 코드 주석과 `RunBudgetTest::test_a_fresh_budget_picks_up_the_deferred_pairs` 는 *같은 focal 을 다시 돌릴 때*만 참인 이월을 계약처럼 적었는데, runner 는 새 후보만 focal 로 돈다. 이번 슬라이스는 넘침을 줄였을 뿐 고치지 않았다 — 브리프 Follow-up 에 트리거와 함께 남겼고 HANDOFF 해당 줄을 바로잡았다.
@@ -153,6 +194,7 @@ v1.9.6 (각 체크포인트 뒤):
 
 - 30화 종료 후 같은 원고로 **새 이미지(v1.9.3)에서 새 프로젝트**를 돌려 비교: 화당 판정 수가 상한에서 떨어지는지, 떡밥 그룹이 생기는지, `나`·`인물A(주인공)` 갈래가 사라지는지.
 - 그때도 run 당 판정이 상한에 붙으면 이월 큐(브리프 Follow-up)를 연다.
+- (2026-12-06 갱신) 판정 상한 도달은 v1.9.6 에서 0/29 — 이월 큐는 지금 필요 없다. 판정 v3 은 프로브 70쌍만 봤으므로 다음 코퍼스 실행에서 contradicted 0 을 확인한다. v1.9.7 검증: backend 전수 **3246 passed / 1 skipped / 4512 subtests**.
 - 그 비교 실행은 v1.9.3 이미지다 — v1.9.4(이름 공백·horizon·회수)는 포함되지 않는다. v1.9.4 의 회수 연결이 실제 원고에서 맞게 붙는지는 다음 코퍼스 실행에서 본다.
 - 제안 ②(사건 판정 제한)는 비교 11화 시점 수치로 결정·구현했다(§7).
 - **타임라인(오너 구상)**: 사건·떡밥을 회차 순으로 배치해 보는 화면, 고쳐서 계획표로 쓰기. 위치는 이미 source_ref → snapshot → 장·장면 순서로 유도 가능하고, 떡밥의 실제 길이는 회수 relation(열린 회차 → 답 회차)으로 계산할 수 있다. 계획용으로 쓰려면 사람이 적는 "회수 예정" 필드가 따로 필요하다 — 저장 위치·편집 권한은 오너 결정 사항이라 별도 브리프로.
