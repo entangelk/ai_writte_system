@@ -86,6 +86,17 @@
 - `analysis/candidate_shortlist.py` `EVENT_CANDIDATE_SHORTLIST_LIMIT = 1`, 사건 focal 이면 `min(K, 1)`.
 - 테스트 `tests/test_candidate_shortlist.py`: `EventFanOutTest` 2셀 신설. K≥2 일반 계약을 보던 기존 2셀(`test_preserves_vector_neighbour_order`·`test_limit_caps_the_shortlist_and_asks_for_one_spare`)은 떡밥 후보로 옮겼다(사건은 이제 K=1 이라 그 계약을 못 본다). fixture payload 를 타입별로.
 
+### 8. 보강 — 답의 정본 보존 · repair · 판정 근거 언어 (SoT v1.9.6)
+
+오너가 자는 동안(*"보강할 것들 보강해줘"*) 찾은 것들. 모두 v1.9.4·v1.9.5 의 직접 귀결이다.
+
+- **회수된 떡밥 그룹 승인에서 답이 사라질 수 있었다.** 그룹 승인은 첫 멤버를 정본으로 올리고 나머지를 compare judge 에 넣는다. 답을 가진 멤버가 `add_evidence`/`no_change` 로 판정되면 답이 정본에 안 오르고, 답 있는 정본을 답 없는 멤버의 `update` 가 덮으면 답이 지워진다. `identity_group_review.py` 에 `_brings_an_answer`(판정 없이 update)·`_keep_the_answer`(update→add_evidence). 테스트 `tests/test_identity_group_approve.py::AnsweredThreadApprovalTest` 4셀, fixture 에 `candidate_type` 인자.
+- **추출 repair 가 v9·v10 입력을 버렸다.** repair 요청은 원문·카탈로그만 다시 실어 이름 목록과 떡밥 목록이 빠졌다(감사상 repair 는 42회 추출 중 0~1회로 드물다). `extractor.py` `_repair_request` 가 두 키를 있는 경우에만 복사, `_repair_once` 가 순번 열을 받아 푼다. 테스트 `tests/test_open_question_threads.py::RepairKeepsTheThreadsTest` 3셀.
+- **판정 근거에 영어 수리 설명.** 비교 실행 떡밥 판정 40건 중 2건의 근거가 "The invalid output included extraneous fields…"·"The original output was cut off…" 였다 — repair 시스템 프롬프트가 rationale 을 "non-empty string" 으로만 요구했다. 정체성·비교 판정기 둘 다 같은 줄이라 함께 고쳤다(패턴 스윕: 추출 repair 는 이미 한국어 지시, planner 는 rationale 없음). 테스트 `tests/test_analysis_compare_judge.py::RepairRationaleLanguageTest`.
+- **작품 기억 목록의 회수 표시.** `memoryBody` 가 답 있는 떡밥에 `회수됨 — {답}`. vitest 3셀.
+- 검증: backend 전수 **3245 passed / 1 skipped / 4511 subtests** · frontend vitest **556 passed** · `tsc -b` 통과(순차 실행).
+- 확인만 하고 손대지 않은 것: 승인된 정본은 같은 `validate_candidate_payload` 를 써서 `horizon`·`answer` 를 받는다(문제 없음). 비교 실행 run 10회 중 4회가 판정 상한 20(감사 행 21·22 는 repair 포함)에 닿았다 — 이월 큐는 v1.9.5 실행 수치를 보고 정한다.
+
 ## Mutation testing
 
 체크포인트 커밋 뒤 변이 → `git checkout -- services` 복구 → `git status --short` 빈 것 확인.
@@ -119,10 +130,23 @@ v1.9.5 (체크포인트 뒤):
 | 15 | 사건 상한 분기 끔(`if False`) | `candidate_shortlist.py` | `EventFanOutTest::test_an_event_gets_only_its_nearest_neighbour` |
 | 16 | 상한을 모든 타입에(`if True`) | 같은 자리 | `test_open_questions_keep_the_full_fan_out` · 옮긴 K 일반 계약 2셀 |
 
+v1.9.6 (각 체크포인트 뒤):
+
+| # | 변이 | 위치 | 실패한 셀 |
+|---|---|---|---|
+| 17 | 답 가진 멤버도 judge 로(`if False`) | `identity_group_review.py` | `test_an_answer_reaches_the_canonical_without_a_judge_call` |
+| 18 | update 하향 제거 | 같은 파일 | `test_an_unanswered_update_never_erases_the_answer` |
+| 19 | 모든 update 를 add_evidence 로(over-strict) | `_keep_the_answer` | `test_unanswered_questions_follow_the_judge` · `test_an_update_member_replaces_the_canonical_payload` |
+| 20 | repair 가 목록을 안 실음 | `extractor.py` `_repair_request` | `test_the_repair_request_carries_names_and_open_questions` |
+| 21 | repair 가 순번을 안 풂 | `_repair_once` | `test_a_repaired_answer_still_resolves_its_question` 외 1 |
+| 22 | repair 가 없는 키도 만듦(over-strict) | `_repair_request` | `test_a_request_without_lists_repairs_without_them` 외 기존 repair 셀 4 |
+| 23·24 | 판정기 repair 프롬프트 rationale 줄 원복(각각) | `identity_judge.py`·`compare_judge.py` | `RepairRationaleLanguageTest`(subtest) |
+
 ## Issues found
 
 - **이월은 일어나지 않는다**(원인 ②). 코드 주석과 `RunBudgetTest::test_a_fresh_budget_picks_up_the_deferred_pairs` 는 *같은 focal 을 다시 돌릴 때*만 참인 이월을 계약처럼 적었는데, runner 는 새 후보만 focal 로 돈다. 이번 슬라이스는 넘침을 줄였을 뿐 고치지 않았다 — 브리프 Follow-up 에 트리거와 함께 남겼고 HANDOFF 해당 줄을 바로잡았다.
 - **판정 1건 50~70초는 제공자 상태**(첫 시도 30~40초 대기 후 `provider_unavailable`). 게이트웨이 폴백 정책 결정이라 손대지 않았다.
+- **12화 분석 중 외부 API 가 `provider_unavailable` 을 연달아 냈다**(12:05 UTC~). 게이트웨이가 키를 돌며 재시도 — 오너 지시대로 외부 API 설정은 건드리지 않았다.
 - **`docker-compose.test.yml` 은 본 스택과 같은 compose 프로젝트 이름**이다 — `up -d test-mongo` 는 안전하지만 `down` 은 본 스택까지 내린다. 코퍼스 실행 중이라 `down` 하지 않았다.
 
 ## Next steps
