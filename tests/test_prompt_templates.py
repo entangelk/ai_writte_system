@@ -40,8 +40,10 @@ from services.application.app.analysis.compare_judge import (
 from services.application.app.analysis.identity_judge import (
     ANALYSIS_IDENTITY_PROMPT_VERSION,
     ANALYSIS_IDENTITY_PROMPT_VERSION_V1,
+    ANALYSIS_IDENTITY_PROMPT_VERSION_V2,
     ANALYSIS_IDENTITY_TEMPLATE,
     ANALYSIS_IDENTITY_TEMPLATE_V1,
+    ANALYSIS_IDENTITY_TEMPLATE_V2,
 )
 
 # Body digests of every already-seeded (immutable) prompt version. A deployed
@@ -107,6 +109,11 @@ _IMMUTABLE_JUDGE_DIGESTS = {
     ANALYSIS_IDENTITY_PROMPT_VERSION_V1: (
         ANALYSIS_IDENTITY_TEMPLATE_V1,
         "1178931acf35e690f8ed2fcb67be9935203c6c975a0f7f4422a45876187af783",
+    ),
+    # 2026-12-06 v3 등장으로 v2 도 동결본이다.
+    ANALYSIS_IDENTITY_PROMPT_VERSION_V2: (
+        ANALYSIS_IDENTITY_TEMPLATE_V2,
+        "ec90a157b6fc305002c698c04f257706b0032d57876985f8094b02b638416ff7",
     ),
 }
 
@@ -270,11 +277,24 @@ class PromptTemplateServiceTest(unittest.TestCase):
         배포 Mongo 가 저장한 본문을 고치면 재기동이 죽는다.
         """
         self.assertEqual(ANALYSIS_COMPARE_PROMPT_VERSION, "analysis_compare_v2")
-        self.assertEqual(ANALYSIS_IDENTITY_PROMPT_VERSION, "analysis_identity_v2")
+        self.assertEqual(ANALYSIS_IDENTITY_PROMPT_VERSION, "analysis_identity_v3")
         self.assertIn("written in Korean", ANALYSIS_COMPARE_TEMPLATE)
         self.assertIn("written in Korean", ANALYSIS_IDENTITY_TEMPLATE)
         self.assertNotIn("written in Korean", ANALYSIS_COMPARE_TEMPLATE_V1)
         self.assertNotIn("written in Korean", ANALYSIS_IDENTITY_TEMPLATE_V1)
+
+    def test_identity_v3_judges_the_person_not_the_observation(self):
+        """v3 (2026-12-06): 인물 판정 대상은 관찰 내용이 아니라 사람이다.
+
+        Under-strict: 타입별 안내를 빼면 실패한다(코퍼스에서 같은 인물의 다른 특성이
+        different 로 판정돼 그룹이 contradicted 가 됐다).
+        Over-strict: 동결 v2 본문에 역수입하면 v2 단정과 다이제스트 핀이 실패한다.
+        """
+        self.assertIn("the identity is the person, not the observation",
+                      ANALYSIS_IDENTITY_TEMPLATE)
+        self.assertIn("a later consequence or the next step", ANALYSIS_IDENTITY_TEMPLATE)
+        self.assertIn("written in Korean", ANALYSIS_IDENTITY_TEMPLATE)
+        self.assertNotIn("not the observation", ANALYSIS_IDENTITY_TEMPLATE_V2)
 
     def test_judge_seed_replays_both_versions_against_deployed_storage(self):
         """seed 함수는 v1(동결)·v2(현행) 둘 다 시드한다 — 배포 Mongo 재기동 재현."""
@@ -295,6 +315,13 @@ class PromptTemplateServiceTest(unittest.TestCase):
         current = seed_analysis_identity_judge_template(restarted)
 
         self.assertEqual(current.version, ANALYSIS_IDENTITY_PROMPT_VERSION)
+        self.assertEqual(
+            restarted.get_template(
+                task_type="analysis_identity",
+                version=ANALYSIS_IDENTITY_PROMPT_VERSION_V2,
+            ).template,
+            ANALYSIS_IDENTITY_TEMPLATE_V2,
+        )
         self.assertEqual(
             restarted.get_template(
                 task_type="analysis_compare",

@@ -57,8 +57,8 @@ Verdict meanings (both candidates are observations of the same kind of thing):
 # v2 (2026-09-18): rationale을 한국어로 쓴다 — 이 근거는 검토함의 묶임 그룹 행에
 # "근거 — …"로 사용자에게 그대로 노출되는데 지시가 없으면 모델 기본값(영어)으로
 # 나왔다(오너 관측). verdict 열거값과 구조는 무변이다.
-ANALYSIS_IDENTITY_PROMPT_VERSION = "analysis_identity_v2"
-ANALYSIS_IDENTITY_TEMPLATE = """You decide whether two analysis candidates of the same type describe the same real-world identity.
+ANALYSIS_IDENTITY_PROMPT_VERSION_V2 = "analysis_identity_v2"
+ANALYSIS_IDENTITY_TEMPLATE_V2 = """You decide whether two analysis candidates of the same type describe the same real-world identity.
 
 Return one JSON object with exactly these fields:
 - verdict: one of "same", "different", "uncertain"
@@ -71,6 +71,29 @@ Verdict meanings (both candidates are observations of the same kind of thing):
 - different: the candidates clearly refer to different identities.
 - uncertain: the evidence is not enough to tell them apart.
 """
+# v3 (2026-12-06): 타입별로 "같다"가 무엇인지 적는다. 실연재 코퍼스 30화에서 같은
+# 인물의 서로 다른 특성(정체·취향·장비)을 "동일 인물을 가리키고 있으나 다른 특성이라
+# 다르다"로 판정해 인물 그룹이 contradicted 가 됐다 — v2 는 인물 관찰의 판정 대상이
+# 관찰 내용이 아니라 사람이라는 것을 말하지 않았다.
+ANALYSIS_IDENTITY_PROMPT_VERSION = "analysis_identity_v3"
+ANALYSIS_IDENTITY_TEMPLATE = """You decide whether two analysis candidates of the same type describe the same real-world identity.
+
+Return one JSON object with exactly these fields:
+- verdict: one of "same", "different", "uncertain"
+- rationale: a short string explaining the choice, written in Korean
+
+Do not wrap the JSON in markdown fences and do not add prose.
+
+Verdict meanings (both candidates are observations of the same kind of thing):
+- same: both candidates clearly refer to the same identity (the same character, the same event, or the same open question).
+- different: the candidates clearly refer to different identities.
+- uncertain: the evidence is not enough to tell them apart.
+
+What "the same identity" means for each type:
+- character_observation: the identity is the person, not the observation. Two different facts, traits, habits, items, or a surprising secret (a hidden identity, reincarnation, possession) about one person are "same". Answer "different" only when the two cannot be one person (for example incompatible ages, families, or roles that cannot both be true).
+- event_observation: "same" only when both describe one occurrence; a later consequence or the next step of a story is "different".
+- open_question_observation: "same" when both ask the same unanswered thing, even in different words; a restatement that also carries its answer is "same".
+"""
 
 
 class IdentityJudgeParseError(ValueError):
@@ -80,7 +103,7 @@ class IdentityJudgeParseError(ValueError):
 def seed_analysis_identity_judge_template(
     prompt_templates: PromptTemplateService,
 ) -> PromptTemplate:
-    """Seed every shipped identity template: frozen v1 first, current v2 last.
+    """Seed every shipped identity template: frozen v1·v2 first, current v3 last.
 
     Restarting against a deployed Mongo must replay both versions or the
     conflict guard fires (same contract as the extract chain).
@@ -89,6 +112,11 @@ def seed_analysis_identity_judge_template(
         task_type=ANALYSIS_IDENTITY_TASK_TYPE,
         version=ANALYSIS_IDENTITY_PROMPT_VERSION_V1,
         template=ANALYSIS_IDENTITY_TEMPLATE_V1,
+    )
+    prompt_templates.seed_template(
+        task_type=ANALYSIS_IDENTITY_TASK_TYPE,
+        version=ANALYSIS_IDENTITY_PROMPT_VERSION_V2,
+        template=ANALYSIS_IDENTITY_TEMPLATE_V2,
     )
     return prompt_templates.seed_template(
         task_type=ANALYSIS_IDENTITY_TASK_TYPE,
