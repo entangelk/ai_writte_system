@@ -43,6 +43,13 @@ class CandidateExtractor(Protocol):
         ...
 
 
+class KnownCharacterNames(Protocol):
+    """이 프로젝트가 이미 쓰는 인물 이름(빈도순) — 추출 프롬프트 v9 의 입력."""
+
+    def list_known_character_names(self, project_id: str) -> tuple[str, ...]:
+        ...
+
+
 class AnalysisRunnerConfigurationError(ValueError):
     pass
 
@@ -69,6 +76,7 @@ class AnalysisExtractionRunner:
         snapshot_loader: SnapshotLoader,
         extractor: CandidateExtractor,
         identity_judging: CandidateIdentityJudgingService | None = None,
+        known_character_names: KnownCharacterNames | None = None,
     ) -> None:
         if not analysis_service.source_validation_enabled:
             raise AnalysisRunnerConfigurationError(
@@ -78,6 +86,7 @@ class AnalysisExtractionRunner:
         self._snapshot_loader = snapshot_loader
         self._extractor = extractor
         self._identity_judging = identity_judging
+        self._known_character_names = known_character_names
 
     async def run(
         self,
@@ -144,6 +153,11 @@ class AnalysisExtractionRunner:
                 snapshot = replace(
                     snapshot,
                     writing_candidate_report=job.writing_candidate_report)
+            if self._known_character_names is not None:
+                snapshot = replace(
+                    snapshot,
+                    known_character_names=self._known_character_names
+                    .list_known_character_names(project_id))
             drafts = await self._extractor.extract(snapshot)
             prepared = self._dedupe_prepared(
                 tuple(

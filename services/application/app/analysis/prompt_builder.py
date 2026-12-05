@@ -43,6 +43,10 @@ def build_analysis_extract_request(
         "writing_candidate_report": (
             _without_server_identifiers(snapshot.writing_candidate_report)
             if snapshot.writing_candidate_report is not None else None),
+        # v9: 이 프로젝트가 이미 쓰는 인물 이름 — 같은 인물을 같은 이름으로 쓰게
+        # 한다. 권위 카탈로그보다 앞에 둔다(아래 주석의 "마지막 네임스페이스").
+        **({"known_character_names": list(snapshot.known_character_names)}
+           if snapshot.known_character_names else {}),
         # Keep the authoritative namespace after the advisory report in the
         # serialized prompt. Small local models overweight the last identifier
         # namespace they see; putting the current catalog here makes the

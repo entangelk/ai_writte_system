@@ -12,6 +12,7 @@ from services.application.app.analysis.prompt_templates import (
     ANALYSIS_EXTRACT_PROMPT_VERSION_V5,
     ANALYSIS_EXTRACT_PROMPT_VERSION_V6,
     ANALYSIS_EXTRACT_PROMPT_VERSION_V7,
+    ANALYSIS_EXTRACT_PROMPT_VERSION_V8,
     ANALYSIS_EXTRACT_TASK_TYPE,
     ANALYSIS_EXTRACT_TEMPLATE,
     ANALYSIS_EXTRACT_TEMPLATE_V1,
@@ -21,6 +22,7 @@ from services.application.app.analysis.prompt_templates import (
     ANALYSIS_EXTRACT_TEMPLATE_V5,
     ANALYSIS_EXTRACT_TEMPLATE_V6,
     ANALYSIS_EXTRACT_TEMPLATE_V7,
+    ANALYSIS_EXTRACT_TEMPLATE_V8,
     InMemoryPromptTemplateRepository,
     PromptTemplateConflict,
     PromptTemplateError,
@@ -76,9 +78,14 @@ _IMMUTABLE_TEMPLATE_DIGESTS = {
     ANALYSIS_EXTRACT_PROMPT_VERSION_V7: (
         "443b0ea3199733477e16476e32a623253fbb7dccbca8faac4fc37e00e9a999dc"
     ),
-    # v8 (2026-09-18): 추출 payload 문장 필드의 출력 언어를 한국어로 고정(현행).
-    ANALYSIS_EXTRACT_PROMPT_VERSION: (
+    # v8 (2026-09-18): 추출 payload 문장 필드의 출력 언어를 한국어로 고정 — v9
+    # 등장으로 출시 동결본이다.
+    ANALYSIS_EXTRACT_PROMPT_VERSION_V8: (
         "cb041faaa153ef25e122de10f81549fe4f80649a43112034d9d252325d406ad7"
+    ),
+    # v9 (2026-12-05): 프로젝트가 이미 쓰는 인물 이름(known_character_names) 안내(현행).
+    ANALYSIS_EXTRACT_PROMPT_VERSION: (
+        "df5e101a625c3ac7e6e5c9f18126b98c9261ccb5deb179cdcf8a06307a755dc6"
     ),
 }
 
@@ -110,7 +117,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertEqual(fetched, seeded)
         self.assertEqual(fetched.template, ANALYSIS_EXTRACT_TEMPLATE_V1)
 
-    def test_seed_analysis_extract_v8_is_current_and_keeps_v1_through_v7(self):
+    def test_seed_analysis_extract_v9_is_current_and_keeps_v1_through_v8(self):
         service = PromptTemplateService(InMemoryPromptTemplateRepository())
 
         legacy = service.seed_analysis_extract_v1()
@@ -120,7 +127,8 @@ class PromptTemplateServiceTest(unittest.TestCase):
         v5 = service.seed_analysis_extract_v5()
         v6 = service.seed_analysis_extract_v6()
         v7 = service.seed_analysis_extract_v7()
-        current = service.seed_analysis_extract_v8()
+        v8 = service.seed_analysis_extract_v8()
+        current = service.seed_analysis_extract_v9()
 
         self.assertEqual(current.version, ANALYSIS_EXTRACT_PROMPT_VERSION)
         self.assertEqual(current.template, ANALYSIS_EXTRACT_TEMPLATE)
@@ -132,6 +140,8 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertEqual(v6.template, ANALYSIS_EXTRACT_TEMPLATE_V6)
         self.assertEqual(v7.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V7)
         self.assertEqual(v7.template, ANALYSIS_EXTRACT_TEMPLATE_V7)
+        self.assertEqual(v8.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V8)
+        self.assertEqual(v8.template, ANALYSIS_EXTRACT_TEMPLATE_V8)
         self.assertEqual(legacy.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V1)
         self.assertEqual(v2.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V2)
         self.assertEqual(v2.template, ANALYSIS_EXTRACT_TEMPLATE_V2)
@@ -141,6 +151,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertNotEqual(current.version, v3.version)
         self.assertNotEqual(current.version, v5.version)
         self.assertNotEqual(current.version, v7.version)
+        self.assertNotEqual(current.version, v8.version)
         self.assertIn("advisory provenance", current.template)
         self.assertIn("source_ref_catalog", current.template)
 
@@ -167,6 +178,19 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertIn("observation", ANALYSIS_EXTRACT_TEMPLATE)
         self.assertNotIn("in Korean", ANALYSIS_EXTRACT_TEMPLATE_V7)
 
+    def test_v9_names_known_characters_and_v8_stays_frozen(self):
+        """v9 (2026-12-05): 기존 인물 이름을 같은 이름으로 쓰라는 안내.
+
+        Under-strict: v9 에서 안내를 빼면 실패한다. Over-strict: 동결된 v8
+        본문에 역수입하면 v8 단정이 실패한다(배포 Mongo 부팅 결함). 한국어
+        지시(v8)는 v9 에도 남아야 한다 — 버전을 올리며 잃지 않는지 함께 본다.
+        """
+        self.assertIn("known_character_names", ANALYSIS_EXTRACT_TEMPLATE)
+        self.assertIn("first-person narrator", ANALYSIS_EXTRACT_TEMPLATE)
+        self.assertIn("parenthetical", ANALYSIS_EXTRACT_TEMPLATE)
+        self.assertNotIn("known_character_names", ANALYSIS_EXTRACT_TEMPLATE_V8)
+        self.assertIn("in Korean", ANALYSIS_EXTRACT_TEMPLATE)
+
     def test_optional_character_aspect_guidance_is_v4_only(self):
         """The v1.7.23 aspect line belongs to v4; v3 stays as it was deployed.
 
@@ -192,6 +216,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
             ANALYSIS_EXTRACT_PROMPT_VERSION_V5: ANALYSIS_EXTRACT_TEMPLATE_V5,
             ANALYSIS_EXTRACT_PROMPT_VERSION_V6: ANALYSIS_EXTRACT_TEMPLATE_V6,
             ANALYSIS_EXTRACT_PROMPT_VERSION_V7: ANALYSIS_EXTRACT_TEMPLATE_V7,
+            ANALYSIS_EXTRACT_PROMPT_VERSION_V8: ANALYSIS_EXTRACT_TEMPLATE_V8,
             ANALYSIS_EXTRACT_PROMPT_VERSION: ANALYSIS_EXTRACT_TEMPLATE,
         }
         # 핀 목록이 **출시된 버전 전부**를 덮는지 함께 본다. v4가 빠져 있던 것을
@@ -271,6 +296,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
         deployed.seed_analysis_extract_v5()
         deployed.seed_analysis_extract_v6()
         deployed.seed_analysis_extract_v7()
+        deployed.seed_analysis_extract_v8()
 
         restarted = PromptTemplateService(repository)
         restarted.seed_analysis_extract_v1()
@@ -280,7 +306,8 @@ class PromptTemplateServiceTest(unittest.TestCase):
         restarted.seed_analysis_extract_v5()
         restarted.seed_analysis_extract_v6()
         restarted.seed_analysis_extract_v7()
-        current = restarted.seed_analysis_extract_v8()
+        restarted.seed_analysis_extract_v8()
+        current = restarted.seed_analysis_extract_v9()
 
         self.assertEqual(current.version, ANALYSIS_EXTRACT_PROMPT_VERSION)
         self.assertEqual(

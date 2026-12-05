@@ -661,6 +661,47 @@ class AnalysisExtractionRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             extractor.last_snapshot.writing_candidate_report, report)
 
+    async def test_runner_attaches_known_character_names_for_the_project(self):
+        """v9 (2026-12-05): 이름 공급자가 있으면 그 프로젝트의 이름이 추출
+        스냅숏에 실린다. under-strict: 부착을 지우면 빈 튜플이 되어 실패한다.
+        over-strict: 다른 project_id 로 묻으면 공급자 단정이 실패한다."""
+        saved = self._saved_source()
+        analysis_service, _repo, source_adapter = self._analysis(saved["core_sot"])
+        asked = []
+
+        class _Names:
+            def list_known_character_names(self, project_id):
+                asked.append(project_id)
+                return ("인물A", "인물B")
+
+        extractor = _RecordingExtractor(())
+        runner = AnalysisExtractionRunner(
+            analysis_service=analysis_service,
+            snapshot_loader=source_adapter,
+            extractor=extractor,
+            known_character_names=_Names(),
+        )
+        await runner.run(project_id=saved["project_id"],
+                         snapshot_id=saved["snapshot_id"],
+                         idempotency_key="analysis-known-names")
+        self.assertEqual(asked, [saved["project_id"]])
+        self.assertEqual(extractor.last_snapshot.known_character_names,
+                         ("인물A", "인물B"))
+
+    async def test_runner_without_a_names_provider_sends_no_names(self):
+        saved = self._saved_source()
+        analysis_service, _repo, source_adapter = self._analysis(saved["core_sot"])
+        extractor = _RecordingExtractor(())
+        runner = AnalysisExtractionRunner(
+            analysis_service=analysis_service,
+            snapshot_loader=source_adapter,
+            extractor=extractor,
+        )
+        await runner.run(project_id=saved["project_id"],
+                         snapshot_id=saved["snapshot_id"],
+                         idempotency_key="analysis-no-names")
+        self.assertEqual(extractor.last_snapshot.known_character_names, ())
+
     def test_create_job_preserves_writing_candidate_report(self):
         # v1.6.71 보강 (B2): the advisory report survives a create→get round-trip
         # (immutable_payload wrapping) so a replayed job reuses the same copy.

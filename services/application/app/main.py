@@ -106,6 +106,9 @@ from services.application.app.analysis.identity_judge import (
     TerminalJsonIdentityJudge,
     seed_analysis_identity_judge_template,
 )
+from services.application.app.analysis.known_names import (
+    ProjectKnownCharacterNames,
+)
 from services.application.app.analysis.candidate_shortlist import (
     DEFAULT_CANDIDATE_SHORTLIST_LIMIT,
     VectorCandidateShortlistRetriever,
@@ -846,6 +849,7 @@ def _default_prompt_template_service() -> PromptTemplateService:
         service.seed_analysis_extract_v6()
         service.seed_analysis_extract_v7()
         service.seed_analysis_extract_v8()
+        service.seed_analysis_extract_v9()
         return service
 
     from services.application.app.analysis.prompt_template_mongo_repository import (
@@ -866,6 +870,7 @@ def _default_prompt_template_service() -> PromptTemplateService:
     service.seed_analysis_extract_v6()
     service.seed_analysis_extract_v7()
     service.seed_analysis_extract_v8()
+    service.seed_analysis_extract_v9()
     return service
 
 
@@ -915,6 +920,7 @@ def _default_analysis_runner(
     core_sot: CoreSotService,
     analysis: AnalysisService,
     identity_groups: CandidateIdentityGroupService | None = None,
+    memory: MemoryService | None = None,
 ) -> AnalysisExtractionRunner | None:
     base_url = os.environ.get("LLM_GATEWAY_BASE_URL")
     if not base_url:
@@ -981,6 +987,12 @@ def _default_analysis_runner(
             max_tokens=int(os.environ.get("ANALYSIS_EXTRACT_MAX_TOKENS", "8192")),
         ),
         identity_judging=identity_judging,
+        # 추출 프롬프트 v9(2026-12-05): 이 프로젝트가 이미 쓰는 인물 이름을 넘겨
+        # 같은 인물이 회차마다 다른 이름("나"·"주인공")으로 갈라지지 않게 한다.
+        known_character_names=(
+            ProjectKnownCharacterNames(
+                candidates=analysis.repository, memory=memory)
+            if memory is not None else None),
     )
 
 
@@ -2120,6 +2132,7 @@ def create_app(
             core_sot=core_sot,
             analysis=analysis,
             identity_groups=identity_groups,
+            memory=memory,
         )
     # A single shared vector index is owned here so the rebuild endpoint writes
     # into the same instance the default context search reads from. It is created

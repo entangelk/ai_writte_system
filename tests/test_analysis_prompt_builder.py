@@ -109,6 +109,44 @@ class AnalysisPromptBuilderTest(unittest.TestCase):
         payload = json.loads(request.messages[1].content)
         self.assertEqual(payload["writing_candidate_report"], report)
 
+    def _names_request(self, names):
+        template = PromptTemplateService(
+            InMemoryPromptTemplateRepository()
+        ).seed_analysis_extract_v9()
+        snapshot = SnapshotText(
+            project_id="project-1",
+            snapshot_id="snapshot-1",
+            raw_text="나는 파란 편지를 발견했다.",
+            content_hash="hash-1",
+            block_ids=("block-1",),
+            known_character_names=names,
+        )
+        source_ref = SourceRef(
+            id="source-ref-1", project_id="project-1", snapshot_id="snapshot-1",
+            block_id="block-1", start_offset=0, end_offset=1, quote="나",
+            content_hash="hash-1",
+        )
+        return build_analysis_extract_request(
+            snapshot=snapshot, source_refs=(source_ref,), prompt_template=template,
+        )
+
+    def test_known_character_names_ride_before_the_catalog(self):
+        """v9 (2026-12-05): 프로젝트가 이미 쓰는 인물 이름을 넘긴다. 순서는
+        보존하고(빈도순은 공급자가 정한다), 권위 카탈로그는 여전히 마지막이다
+        (소형 모델이 마지막 네임스페이스를 과신한다 — 위 builder 주석)."""
+        request = self._names_request(("인물A", "인물B"))
+        payload = json.loads(request.messages[1].content)
+        self.assertEqual(payload["known_character_names"], ["인물A", "인물B"])
+        keys = list(payload)
+        self.assertLess(keys.index("known_character_names"),
+                        keys.index("source_ref_catalog"))
+
+    def test_no_known_names_leaves_the_payload_unchanged(self):
+        """over-strict 방향: 이름이 없으면 키 자체가 없다 — 첫 회차와 이름
+        공급자가 없는 조립(스모크·테스트)의 요청이 종전과 같다."""
+        payload = json.loads(self._names_request(()).messages[1].content)
+        self.assertNotIn("known_character_names", payload)
+
     def test_v7_strips_report_pointers_and_server_source_ids(self):
         template = PromptTemplateService(
             InMemoryPromptTemplateRepository()

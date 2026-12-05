@@ -192,6 +192,9 @@ class SnapshotText:
     content_hash: str
     block_ids: tuple[str, ...]
     writing_candidate_report: Mapping[str, Any] | None = None
+    # 추출 프롬프트 v9(2026-12-05): 이 프로젝트가 이미 쓰는 인물 이름(빈도순).
+    # 비어 있으면 요청에 싣지 않는다 — 첫 회차·공급자 없는 조립은 종전과 같다.
+    known_character_names: tuple[str, ...] = ()
 
 
 def immutable_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
