@@ -14,6 +14,8 @@
 - **"DB 인덱싱 방식을 차용해 줄일 수 없나"** — 오너 질문이 결정 1 의 A(그룹 대표 규칙)로 이어졌다. 그룹을 군집 인덱스처럼 보고 대표와만 비교한다.
 - **"같은 사람인데 함께 못 묶이면 안 되지"** — 결정 2 의 A(추출 프롬프트 v9 + 기존 인물 이름)로 이어졌다.
 - 두 결정 모두 브리프 추천대로 진행했다(기억: 추천이 있으면 실행). 브리프: `docs/plans/identity-judging-fanout-and-name-drift-decisions.md`.
+- **30화 분석 후 제안 4개 중 1·3·4 승인**(오너: *"1,3,4 바로 진행하면 될꺼같아"*) — ① 이름 공백 무시, ③ 떡밥 장기/단기 구분, ④ 떡밥 회수 상태. ② 사건 판정 제한은 v1.9.3 비교 실행 결과를 보고 정하기로 보류.
+- **장기/단기는 AI 가 틀릴 수 있다** — 오너 우려. 그래서 horizon 은 닫힌 값의 *참고 표시*로만 두고, 길이의 사실값은 "열린 회차 → 회수 회차" 간격으로 나중에 계산할 수 있게 회수를 정체성 그룹 relation 으로 남겼다. 오너의 타임라인(이력서식 시간 배치, 고쳐서 계획표로 쓰기) 구상은 별도 슬라이스 — Next steps.
 
 ## Completed work
 
@@ -52,6 +54,30 @@
 - frontend 무변(HTTP 계약·operation 무변) — 프론트 전수는 돌리지 않았다.
 - **배포 반영은 아직이다** — 돌고 있는 로컬 스택은 30화 코퍼스 실행 때문에 재빌드하지 않았다.
 
+### 5. 30화 데이터 분석 (구 이미지, v1.9.2)
+
+- 근거 정확도는 좋다. 착각물 특성("남들은 오해한다")은 인물 관찰에선 잡히나 떡밥 질문에선 잘 안 잡힌다.
+- 검토함은 화당 6~7개씩 늘어 30화에 202개. 떡밥은 회수 기록 없이 쌓이기만 했다.
+- 사건 판정은 낭비가 크다(112쌍 중 different 100, same 정밀도 ~50%) — 제안 ②, 보류.
+- `contradicted` 표시는 잡음, confidence 값은 신호가 없다.
+- 같은 인물이 이름 띄어쓰기 차이로 두 그룹이 됐다 → ①.
+
+### 6. 이름 공백 무시 · 떡밥 horizon · 떡밥 회수 (SoT v1.9.4)
+
+- ① `memory/scope.py` `normalize_name`: `"".join(name.split()).casefold()`. `analysis/compare.py` 는 저장된 `entry.scope` 대신 `derive_scope(entry.memory_type, entry.payload)` 로 비교 — 공백 포함 scope_id 로 이미 저장된 정본도 맞는다(`test_canonical_stored_under_the_old_spaced_scope_still_matches`). 직렬화 scope_id 리터럴 테스트 2곳 갱신(프론트는 scope_id 를 그리지 않음 확인).
+- ③ `analysis/schema.py`: open_question 선택 필드 `horizon`·`answer`, `_ENUM_FIELDS` 로 horizon 을 `long|short` 로 닫음.
+- ④
+  - `analysis/open_questions.py` 신설 `ProjectOpenQuestions`: needs_review 떡밥 중 답이 없고, 답을 가진 후보와 같은 (closed 아닌) 그룹도 아닌 것, 최근순 상한 30.
+  - `models.py` `SnapshotText.open_questions`, `prompt_builder.py` 가 비어 있지 않을 때만 `open_questions`(`question_index`·`question`)를 싣는다.
+  - `prompt_templates.py`: v9 동결, v10 현행(horizon·answer·resolves 안내). `main.py` 두 시드 경로에 v10.
+  - `extractor.py`: `resolves` 를 떼어 `AnalysisCandidateDraft.resolves_candidate_id` 로. repair 경로는 목록을 안 넘기므로 회수를 버린다(한계).
+  - `identity_judging.py` `link_resolution`: 두 후보가 같은 프로젝트·needs_review·떡밥일 때만 같은 그룹 + `same` relation(source `extractor_resolution`), 멱등. `runner.py` 가 판정 예산 루프 전에 부른다.
+  - `main.py` `_default_analysis_runner` 가 그룹 저장소가 있을 때 `ProjectOpenQuestions` 를 배선.
+- 프론트: `memoryPresentation.ts` 에 라벨(`떡밥 길이`·`회수된 답`)과 `payloadValueText`(horizon 값만 번역). 검토함·검토 상세·작업공간 패널·작품 기억 표시가 이를 쓰고, 편집 폼 초기값은 원래 값 그대로. `ReviewInbox.tsx` 의 쓰이지 않게 된 `renderPayloadValue` 제거.
+- 테스트: `tests/test_open_question_threads.py` 19셀 신설, `test_analysis_runner.py` +1, `test_prompt_templates.py` v10 핀, 시드 호출 v9→v10, `frontend/src/projects/memoryPresentation.test.ts` 5셀.
+- 검증: frontend `tsc -b` 통과 · vitest **45 files / 553 passed**. backend 전수 **3235 passed / 1 skipped / 4509 subtests**(문서 갱신 전 시작, 갱신 후 `test_docs_indexes.py` 재실행 20 passed).
+- 배포·로컬 스택 반영은 아직이다(v1.9.3 비교 실행 중이라 재빌드하지 않음).
+
 ## Mutation testing
 
 체크포인트 커밋 뒤 변이 → `git checkout -- services` 복구 → `git status --short` 빈 것 확인.
@@ -65,6 +91,19 @@
 | 5 | runner 가 부착하지 않음(`if False`) | `runner.py` `_execute_pending_job` | `test_runner_attaches_known_character_names_for_the_project` |
 | 6 | canonical 상태 필터 제거 | `known_names.py` | `test_only_this_project_characters_and_live_entries_count` |
 
+v1.9.4 (체크포인트 `80c6d8d` 뒤, 같은 절차):
+
+| # | 변이 | 위치 | 실패한 셀 |
+|---|---|---|---|
+| 7 | 공백을 하나로 접기만(종전 동작) | `memory/scope.py` `normalize_name` | `test_spacing_inside_a_name_does_not_split_the_identity` 외 |
+| 8 | horizon 닫힌 값 검사 제거 | `schema.py` | `OpenQuestionPayloadTest::test_horizon_is_a_closed_pair`(subtest 3) |
+| 9 | runner 가 회수를 잇지 않음 | `runner.py` `_judge_candidate_identities` | `test_runner_offers_open_questions_and_links_the_answer` |
+| 10 | 답을 가진 그룹을 목록에서 빼지 않음 | `open_questions.py` | `test_answered_threads_are_not_offered_again` |
+| 11 | 조립에서 목록 제공자 미배선 | `main.py` | `test_the_worker_runner_carries_the_open_questions_provider` |
+| 12 | builder 가 목록을 싣지 않음 | `prompt_builder.py` | `test_open_questions_ride_with_request_local_indexes_only` |
+| 13 | 떡밥 아닌 후보의 `resolves` 허용 | `extractor.py` `_split_resolution` | **처음엔 살아남음** — 이후 "answer 없음"으로 우연히 거절됐다. 테스트를 사유까지 잠가(`assertRaisesRegex`) `test_only_open_questions_resolve` 가 잡게 했다 |
+| 14 | `answer` 없는 회수 허용 | 같은 함수 | `test_resolution_needs_an_answer` |
+
 ## Issues found
 
 - **이월은 일어나지 않는다**(원인 ②). 코드 주석과 `RunBudgetTest::test_a_fresh_budget_picks_up_the_deferred_pairs` 는 *같은 focal 을 다시 돌릴 때*만 참인 이월을 계약처럼 적었는데, runner 는 새 후보만 focal 로 돈다. 이번 슬라이스는 넘침을 줄였을 뿐 고치지 않았다 — 브리프 Follow-up 에 트리거와 함께 남겼고 HANDOFF 해당 줄을 바로잡았다.
@@ -75,3 +114,7 @@
 
 - 30화 종료 후 같은 원고로 **새 이미지(v1.9.3)에서 새 프로젝트**를 돌려 비교: 화당 판정 수가 상한에서 떨어지는지, 떡밥 그룹이 생기는지, `나`·`인물A(주인공)` 갈래가 사라지는지.
 - 그때도 run 당 판정이 상한에 붙으면 이월 큐(브리프 Follow-up)를 연다.
+- 그 비교 실행은 v1.9.3 이미지다 — v1.9.4(이름 공백·horizon·회수)는 포함되지 않는다. v1.9.4 의 회수 연결이 실제 원고에서 맞게 붙는지는 다음 코퍼스 실행에서 본다.
+- 제안 ②(사건 판정 제한)는 비교 결과로 정한다.
+- **타임라인(오너 구상)**: 사건·떡밥을 회차 순으로 배치해 보는 화면, 고쳐서 계획표로 쓰기. 위치는 이미 source_ref → snapshot → 장·장면 순서로 유도 가능하고, 떡밥의 실제 길이는 회수 relation(열린 회차 → 답 회차)으로 계산할 수 있다. 계획용으로 쓰려면 사람이 적는 "회수 예정" 필드가 따로 필요하다 — 저장 위치·편집 권한은 오너 결정 사항이라 별도 브리프로.
+- 승인된 정본 떡밥의 회수, repair 경로의 회수 보존은 이번 범위 밖.
