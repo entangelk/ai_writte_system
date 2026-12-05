@@ -24,6 +24,7 @@ import unittest
 
 from services.application.app.analysis.candidate_shortlist import (
     DEFAULT_CANDIDATE_SHORTLIST_LIMIT,
+    EVENT_CANDIDATE_SHORTLIST_LIMIT,
     VectorCandidateShortlistRetriever,
 )
 from services.application.app.analysis.models import (
@@ -40,6 +41,7 @@ from services.application.app.indexing.models import (
 
 
 EVENT = AnalysisCandidateType.EVENT_OBSERVATION
+QUESTION = AnalysisCandidateType.OPEN_QUESTION_OBSERVATION
 
 
 class _CountingEmbeddings:
@@ -90,7 +92,10 @@ def _candidate(candidate_id: str, *, candidate_type=EVENT) -> AnalysisCandidate:
         provenance=AnalysisProvenance.SOURCE_OBSERVED,
         confidence=0.5,
         source_ref_ids=("source-ref-1",),
-        payload={"event": f"happening {candidate_id}"},
+        payload=(
+            {"event": f"happening {candidate_id}"} if candidate_type is EVENT
+            else {"question": f"why {candidate_id}?"}
+        ),
     )
 
 
@@ -102,9 +107,11 @@ def _retriever(index, embeddings, *, limit=DEFAULT_CANDIDATE_SHORTLIST_LIMIT):
 
 class ShortlistAdapterTest(unittest.TestCase):
     def test_preserves_vector_neighbour_order(self):
-        """1: 관련도 순서가 곧 shortlist 순서다 — 정렬로 바꾸면 실패한다."""
-        focal = _candidate("c-focal")
-        pool = (_candidate("c-b"), _candidate("c-a"))
+        """1: 관련도 순서가 곧 shortlist 순서다 — 정렬로 바꾸면 실패한다.
+        (K≥2 가 필요해 떡밥으로 본다 — 사건은 v1.9.5 부터 이웃 하나뿐이다.)"""
+        focal = _candidate("c-focal", candidate_type=QUESTION)
+        pool = (_candidate("c-b", candidate_type=QUESTION),
+                _candidate("c-a", candidate_type=QUESTION))
         index = _ScriptedVectorIndex(("c-b", "c-a"))
         got = _retriever(index, _CountingEmbeddings()).shortlist(
             project_id="p1", candidate=focal, pool=pool
@@ -148,8 +155,8 @@ class ShortlistAdapterTest(unittest.TestCase):
 
     def test_limit_caps_the_shortlist_and_asks_for_one_spare(self):
         """5: K 를 넘으면 앞에서 자른다. 질의는 focal 자리만큼 하나 더 받는다."""
-        focal = _candidate("c-focal")
-        pool = tuple(_candidate(f"c-{i}") for i in range(5))
+        focal = _candidate("c-focal", candidate_type=QUESTION)
+        pool = tuple(_candidate(f"c-{i}", candidate_type=QUESTION) for i in range(5))
         index = _ScriptedVectorIndex(tuple(f"c-{i}" for i in range(5)))
         got = _retriever(index, _CountingEmbeddings(), limit=2).shortlist(
             project_id="p1", candidate=focal, pool=pool
@@ -187,6 +194,36 @@ class ShortlistAdapterTest(unittest.TestCase):
             project_id="p1", candidate=focal, pool=pool
         )
         self.assertEqual([c.id for c in got], ["c-a"])
+
+
+class EventFanOutTest(unittest.TestCase):
+    """SoT v1.9.5: 사건은 가장 가까운 이웃 하나만 판정받는다.
+
+    실연재 코퍼스 11화에서 사건 판정 76쌍 중 same 은 1쌍 — 판정 시간의 상당 부분이
+    "다른 사건" 확인에 쓰였다.
+    - under-strict: 사건 상한을 지우면 이웃 5개가 돌아와 첫 셀이 실패한다.
+    - over-strict: 상한을 타입 구분 없이 걸면 떡밥이 1개로 줄어 둘째 셀이 실패한다.
+    """
+
+    def _five(self, candidate_type):
+        focal = _candidate("c-focal", candidate_type=candidate_type)
+        pool = tuple(_candidate(f"c-{i}", candidate_type=candidate_type) for i in range(5))
+        index = _ScriptedVectorIndex(tuple(f"c-{i}" for i in range(5)))
+        return index, focal, pool
+
+    def test_an_event_gets_only_its_nearest_neighbour(self):
+        self.assertEqual(EVENT_CANDIDATE_SHORTLIST_LIMIT, 1)
+        index, focal, pool = self._five(EVENT)
+        got = _retriever(index, _CountingEmbeddings()).shortlist(
+            project_id="p1", candidate=focal, pool=pool)
+        self.assertEqual([c.id for c in got], ["c-0"])
+        self.assertEqual(index.calls[0]["limit"], 2)
+
+    def test_open_questions_keep_the_full_fan_out(self):
+        index, focal, pool = self._five(QUESTION)
+        got = _retriever(index, _CountingEmbeddings()).shortlist(
+            project_id="p1", candidate=focal, pool=pool)
+        self.assertEqual(len(got), DEFAULT_CANDIDATE_SHORTLIST_LIMIT)
 
 
 class ShortlistWiringTest(unittest.TestCase):

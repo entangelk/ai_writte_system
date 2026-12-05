@@ -22,7 +22,10 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from services.application.app.analysis.models import AnalysisCandidate
+from services.application.app.analysis.models import (
+    AnalysisCandidate,
+    AnalysisCandidateType,
+)
 from services.application.app.indexing.memory_index import (
     EmbeddingProvider,
     derive_memory_index_text,
@@ -34,6 +37,12 @@ from services.application.app.indexing.models import CandidateIndexRecord
 #: K가 크면 첫 focal 한둘이 run 예산을 다 쓰고 나머지는 전부 이월된다. 5면 focal 4개가
 #: 한 run 안에서 각자 이웃을 본다. 의미적 임계가 아니라 그 배분을 정하는 값이다.
 DEFAULT_CANDIDATE_SHORTLIST_LIMIT = 5
+
+#: 사건은 가장 가까운 이웃 **하나만** 판정받는다(SoT v1.9.5, 2026-12-05). 실연재 코퍼스
+#: 11화에서 사건 판정 76쌍 중 same 은 1쌍이었다 — 사건은 대개 서로 다른 일이고, 진짜
+#: 중복이면 가장 가까운 이웃이다. 이 역시 팬아웃 예산이지 의미적 임계가 아니다.
+#: 전역 K(env)와 min 을 취한다.
+EVENT_CANDIDATE_SHORTLIST_LIMIT = 1
 
 
 class CandidateVectorSearch(Protocol):
@@ -90,6 +99,9 @@ class VectorCandidateShortlistRetriever:
         if not pool:
             # 비교 대상이 없으면 embedding·질의를 살 이유가 없다.
             return ()
+        limit = self._limit
+        if candidate.candidate_type is AnalysisCandidateType.EVENT_OBSERVATION:
+            limit = min(limit, EVENT_CANDIDATE_SHORTLIST_LIMIT)
         text = derive_memory_index_text(candidate.candidate_type, candidate.payload)
         vector = self._embeddings.embed(text)
         hits = self._vector_index.query_similar(
@@ -98,7 +110,7 @@ class VectorCandidateShortlistRetriever:
             vector=vector,
             # focal 자신도 색인돼 있어 거의 항상 1등으로 돌아온다. 그 자리를 빼고도
             # K개를 채우려면 하나 더 받아야 한다.
-            limit=self._limit + 1,
+            limit=limit + 1,
         )
         by_id = {member.id: member for member in pool}
         selected: list[AnalysisCandidate] = []
@@ -111,6 +123,6 @@ class VectorCandidateShortlistRetriever:
             if member is None:
                 continue
             selected.append(member)
-            if len(selected) >= self._limit:
+            if len(selected) >= limit:
                 break
         return tuple(selected)
