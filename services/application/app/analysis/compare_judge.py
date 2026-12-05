@@ -254,7 +254,7 @@ Return valid JSON only. Do not wrap the JSON in markdown fences. Do not add pros
 
 The output must be one object with exactly these fields:
 - action: one of "update", "add_evidence", "no_change", "conflict"
-- rationale: a non-empty string
+- rationale: a short string, written in Korean, explaining the choice about the two items in original_user_payload — never describe the repair, the parser error, or the invalid output
 
 Never return "create" — the subject already exists.
 """

@@ -195,3 +195,22 @@ class ParseJudgeResultDirectTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepairRationaleLanguageTest(unittest.TestCase):
+    """v1.9.6: 두 판정기의 repair 도 근거를 한국어로, 판정 대상에 대해 쓴다.
+
+    실연재 코퍼스에서 repair 를 거친 정체성 판정의 근거가 "The invalid output
+    included extraneous fields…" 같은 영어 수리 설명이었다 — 검토함 그룹 행에
+    그대로 보인다. under-strict: 지시가 빠지면 실패한다. (본 프롬프트의 한국어
+    지시는 v2 템플릿 핀이 따로 잠근다.)
+    """
+
+    def test_both_repair_prompts_ask_for_a_korean_rationale_about_the_items(self):
+        from services.application.app.analysis import compare_judge, identity_judge
+
+        for module in (compare_judge, identity_judge):
+            with self.subTest(module=module.__name__):
+                prompt = module._REPAIR_SYSTEM_PROMPT
+                self.assertIn("written in Korean", prompt)
+                self.assertIn("never describe the repair", prompt)
