@@ -65,8 +65,15 @@ export function memoryTitle(memory: CanonicalMemory): string {
   return typeof preferred === "string" ? preferred : "정본 항목";
 }
 
-/** 목록·상세가 함께 보여 주는 본문 — 제목이 아닌 관찰 내용 축. */
+/** 목록·상세가 함께 보여 주는 본문 — 제목이 아닌 관찰 내용 축.
+ *  회수된 떡밥(v1.9.4 의 answer)은 답을 보여 준다 — 목록에서 풀린 떡밥이 구별된다. */
 export function memoryBody(memory: CanonicalMemory): string {
+  if (
+    memory.memory_type === "open_question_observation" &&
+    typeof memory.payload.answer === "string"
+  ) {
+    return `회수됨 — ${memory.payload.answer}`;
+  }
   const value =
     memory.memory_type === "character_observation"
       ? memory.payload.observation
