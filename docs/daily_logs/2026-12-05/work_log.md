@@ -91,7 +91,7 @@
 | 5 | runner 가 부착하지 않음(`if False`) | `runner.py` `_execute_pending_job` | `test_runner_attaches_known_character_names_for_the_project` |
 | 6 | canonical 상태 필터 제거 | `known_names.py` | `test_only_this_project_characters_and_live_entries_count` |
 
-v1.9.4 (체크포인트 `80c6d8d` 뒤, 같은 절차):
+v1.9.4 (체크포인트 `f6118e6` 뒤, 같은 절차):
 
 | # | 변이 | 위치 | 실패한 셀 |
 |---|---|---|---|
