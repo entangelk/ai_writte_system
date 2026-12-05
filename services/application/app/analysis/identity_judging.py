@@ -176,12 +176,30 @@ class CandidateIdentityJudgingService:
 
         judged: list[tuple[str, str]] = []
         reused: list[tuple[str, str]] = []
+        # 그룹 대표 규칙(2026-12-05 실연재 코퍼스): 새 판정은 그룹당 1회만 한다.
+        # 그룹은 same 의 연결 성분이라 대표와의 same 하나로 성분 전체에 합류하고,
+        # 나머지 구성원과의 판정은 새 정보 없이 예산만 쓴다(같은 이름 후보 n개가
+        # O(n²) 판정으로 불어 run 예산을 인물 하나가 독식했다). 저장된 relation 의
+        # 재사용은 비용이 없으므로 이 규칙 밖이다 — 자가 치유 경로는 그대로다.
+        represented: set[str] = set()
         for other in shortlist:
             left, right = normalize_relation_pair(focal.id, other.id)
             pair = (left, right)
             relation = self._groups.get_relation(
                 project_id, focal.candidate_type, left, right
             )
+            other_group = self._group_of(project_id, focal.candidate_type, other.id)
+            if relation is None and other_group is not None:
+                focal_group = self._group_of(
+                    project_id, focal.candidate_type, focal.id
+                )
+                if other_group.group_id in represented or (
+                    focal_group is not None
+                    and focal_group.group_id == other_group.group_id
+                ):
+                    continue
+            if other_group is not None:
+                represented.add(other_group.group_id)
             if relation is None:
                 # S-1 D3: run 예산이 바닥나면 이번 run 은 여기서 멈춘다. 남는 쌍은
                 # 그 한쪽이 다시 focal 로 기록되는 다음 run이 이어받는다(이월).

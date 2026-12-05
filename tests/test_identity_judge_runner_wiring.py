@@ -101,6 +101,15 @@ class _AlwaysSameJudge:
         return IdentityJudgement(IdentityRelationVerdict.SAME, "같은 인물")
 
 
+class _AlwaysDifferentJudge(_AlwaysSameJudge):
+    """어느 pair든 ``different`` — 그룹이 생기지 않아 대표 규칙(2026-12-05)이
+    판정을 줄이지 않는다. 상한이 실제로 걸리는 팬아웃을 만드는 데 쓴다."""
+
+    async def judge(self, *, left, right):
+        self.calls.append(tuple(sorted((left.id, right.id))))
+        return IdentityJudgement(IdentityRelationVerdict.DIFFERENT, "다른 인물")
+
+
 class _RaisingJudge:
     """호출 pair를 기록하고 항상 같은 예외를 던진다(격리 축)."""
 
@@ -359,8 +368,11 @@ class FanOutCapTest(RunnerWiringTestBase):
     async def test_one_run_judges_at_most_twenty_new_pairs(self):
         """7개 동명 후보 = 21쌍 → 정확히 20판정·1쌍 이월. under-strict: 상한을
         지우면 21판정이 잡힌다. over-strict: 상한이 잘못 걸려도 job 은 여전히
-        SUCCEEDED 여야 한다(판정은 성공 경로 뒤·격리 안이다)."""
-        judge = _AlwaysSameJudge()
+        SUCCEEDED 여야 한다(판정은 성공 경로 뒤·격리 안이다).
+
+        판정기는 ``different`` 다 — ``same`` 이면 그룹 대표 규칙(2026-12-05)이
+        묶인 뒤의 쌍을 건너뛰어 6판정에서 끝나고 상한이 걸리지 않는다."""
+        judge = _AlwaysDifferentJudge()
         wiring = self._wiring(judge, self._seven_same_name_drafts)
 
         result = await self._run(wiring, key="fanout-run-1")
@@ -607,9 +619,10 @@ class AuditRowsTest(RunnerWiringTestBase):
         return job, result
 
     async def test_each_judged_pair_leaves_exactly_one_record(self):
-        # 같은 이름 3건 → 판정 pair 3(c1-c2·c1-c3·c2-c3). 재사용이 무너져
-        # 저장된 relation을 재판정하면 3보다 커지고(과잉), pair당 1행이
-        # 무너지면 집계 자체가 틀리다(과소).
+        # 같은 이름 3건·전부 same → 판정 pair 2(c1-c2·c1-c3). c2-c3 은 둘이
+        # 이미 한 그룹이라 새로 판정하지 않는다(그룹 대표 규칙, 2026-12-05).
+        # 재사용이 무너져 저장된 relation을 재판정하면 2보다 커지고(과잉),
+        # pair당 1행이 무너지면 집계 자체가 틀리다(과소).
         audit = self._audit()
         wiring = self._wiring(
             _identity_judge(_same_content(), _same_content(), _same_content()),
@@ -624,7 +637,7 @@ class AuditRowsTest(RunnerWiringTestBase):
 
         self.assertIs(result.job.status, AnalysisJobStatus.SUCCEEDED)
         calls = audit.list_calls(wiring["saved"]["project_id"])
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
         self.assertEqual({c.call_site for c in calls},
                          {LlmCallSite.IDENTITY_JUDGE.value})
         self.assertEqual({c.correlation_id for c in calls}, {job.id})

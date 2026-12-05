@@ -51,6 +51,7 @@ from services.application.app.analysis.service import InMemoryAnalysisRepository
 
 CHARACTER = AnalysisCandidateType.CHARACTER_OBSERVATION
 EVENT = AnalysisCandidateType.EVENT_OBSERVATION
+QUESTION = AnalysisCandidateType.OPEN_QUESTION_OBSERVATION
 
 
 class _FixedClock:
@@ -472,6 +473,106 @@ class RunBudgetTest(IdentityJudgingTestBase):
         self.assertEqual(len(self.groups.list_relations("p1")), 2)
 
 
+class GroupRepresentativeTest(IdentityJudgingTestBase):
+    """새 판정은 그룹당 대표 1개와만 한다(2026-12-05 실연재 코퍼스 관측).
+
+    같은 이름 후보가 n개면 종전 shortlist 는 그 전부와 쌍을 만들어 판정이
+    O(n²)로 불었고, run 예산(20)을 인물 한 명이 다 써서 같은 run 의 떡밥·사건은
+    판정 기회를 잃었다. 그룹은 same 관계의 연결 성분이므로 대표와의 same 하나로
+    성분 전체에 합류한다 — 나머지 구성원과의 판정은 새 정보가 없다.
+    """
+
+    def _same_name(self, *ids: str) -> tuple[AnalysisCandidate, ...]:
+        return tuple(
+            _candidate(candidate_id=i, payload={"name": "Ariel", "observation": i})
+            for i in ids
+        )
+
+    def _seed_group(self, *ids: str) -> None:
+        """ids 를 한 그룹으로 잇는 same relation 을 저장하고 그룹을 만든다."""
+        service = self._service(judge=_ScriptedJudge({
+            _pair(ids[0], other): IdentityJudgement(IdentityRelationVerdict.SAME, "seed")
+            for other in ids[1:]
+        }))
+        self._judge_candidate(service, candidate_id=ids[0])
+
+    def test_new_focal_judges_one_representative_per_group(self) -> None:
+        """under-strict: 대표 규칙을 지우면 그룹 구성원 넷 전부가 판정된다.
+        over-strict: 그룹 밖 후보(cand-u)까지 건너뛰면 그 쌍이 빠져 실패한다."""
+        self._store(*self._same_name("cand-a", "cand-b", "cand-c", "cand-d"))
+        self._seed_group("cand-a", "cand-b", "cand-c", "cand-d")
+        self._store(*self._same_name("cand-u", "cand-x"))
+        judge = _ScriptedJudge({
+            _pair("cand-x", "cand-a"): IdentityJudgement(IdentityRelationVerdict.SAME, "대표"),
+            _pair("cand-x", "cand-u"): IdentityJudgement(IdentityRelationVerdict.DIFFERENT, "그룹 밖"),
+        })
+
+        result = self._judge_candidate(self._service(judge=judge), candidate_id="cand-x")
+
+        self.assertEqual(
+            sorted(judge.calls), [_pair("cand-a", "cand-x"), _pair("cand-u", "cand-x")]
+        )
+        # 대표와의 same 하나로 성분 전체에 합류했다.
+        group = [g for g in self.groups.list_groups("p1") if g.group_id == result.group_id][0]
+        self.assertEqual(
+            {m.candidate_id for m in self.groups.list_members("p1", group.group_id)},
+            {"cand-a", "cand-b", "cand-c", "cand-d", "cand-x"},
+        )
+
+    def test_a_different_representative_still_stands_for_its_group(self) -> None:
+        """대표가 different 여도 같은 그룹의 다른 구성원에게 다시 묻지 않는다 —
+        그룹은 한 정체성으로 취급된다(재질문은 판정 잡음만 늘린다)."""
+        self._store(*self._same_name("cand-a", "cand-b", "cand-c"))
+        self._seed_group("cand-a", "cand-b", "cand-c")
+        self._store(*self._same_name("cand-x"))
+        judge = _ScriptedJudge({
+            _pair("cand-x", "cand-a"): IdentityJudgement(IdentityRelationVerdict.DIFFERENT, "동명이인"),
+        })
+
+        self._judge_candidate(self._service(judge=judge), candidate_id="cand-x")
+
+        self.assertEqual(judge.calls, [_pair("cand-a", "cand-x")])
+
+    def test_members_of_the_focal_own_group_are_not_newly_judged(self) -> None:
+        """focal 이 이미 속한 그룹의 구성원과는 새 판정을 만들지 않는다."""
+        self._store(*self._same_name("cand-a", "cand-b", "cand-c"))
+        self._seed_group("cand-a", "cand-b", "cand-c")
+        judge = _ScriptedJudge({})  # 새로 불리면 KeyError 로 실패한다.
+
+        result = self._judge_candidate(self._service(judge=judge), candidate_id="cand-b")
+
+        self.assertEqual(judge.calls, [])
+        self.assertEqual(result.judged_pair_ids, ())
+        # 저장된 relation(a-b)은 여전히 재사용된다 — 대표 규칙은 새 판정에만 걸린다.
+        self.assertEqual(result.reused_pair_ids, (_pair("cand-a", "cand-b"),))
+
+    def test_budget_is_left_for_other_focals_in_the_run(self) -> None:
+        """코퍼스 관측의 재현: 같은 이름 그룹이 커도 focal 하나가 판정 1건만
+        써서 같은 run 의 다음 focal(떡밥)이 예산을 받는다."""
+        ids = tuple(f"cand-{i:02d}" for i in range(10))
+        self._store(*self._same_name(*ids))
+        self._seed_group(*ids)
+        focal = _candidate(candidate_id="cand-new", payload={"name": "Ariel", "observation": "새 관찰"})
+        q1 = _candidate(candidate_id="cand-q1", candidate_type=QUESTION,
+                        payload={"question": "게이트의 정체는?"})
+        q2 = _candidate(candidate_id="cand-q2", candidate_type=QUESTION,
+                        payload={"question": "게이트는 누가 만들었나?"})
+        self._store(focal, q1, q2)
+        judge = _ScriptedJudge({
+            _pair("cand-00", "cand-new"): IdentityJudgement(IdentityRelationVerdict.SAME, "대표"),
+            _pair("cand-q1", "cand-q2"): IdentityJudgement(IdentityRelationVerdict.SAME, "같은 떡밥"),
+        })
+        service = self._service(
+            judge=judge, retriever=_ScriptedRetriever({"cand-q1": ("cand-q2",)}))
+        budget = JudgingBudget(2)
+
+        self._judge_candidate(service, candidate_id="cand-new", budget=budget)
+        self._judge_candidate(service, candidate_id="cand-q1", budget=budget)
+
+        self.assertIn(_pair("cand-q1", "cand-q2"), judge.calls)
+        self.assertEqual(budget.remaining, 0)
+
+
 class IdempotencyTest(IdentityJudgingTestBase):
     def test_rerun_reuses_stored_relation_without_rejudging(self) -> None:
         a = _candidate(candidate_id="cand-a")
@@ -575,11 +676,17 @@ class TransitivityContradictionTest(IdentityJudgingTestBase):
         (group,) = self.groups.list_groups("p1")
         self.assertEqual(group.status, IdentityGroupStatus.OPEN)
 
-        judge._table[_pair("cand-a", "cand-c")] = IdentityJudgement(
-            IdentityRelationVerdict.DIFFERENT, "A≠C"
+        # 그룹 대표 규칙(2026-12-05) 이후 같은 그룹 구성원끼리는 새로 판정하지
+        # 않는다 — A≠C 는 규칙 이전에 저장된 판정으로 도착한다(재사용 경로).
+        self.groups.record_relation(
+            project_id="p1", candidate_type=CHARACTER,
+            left_candidate_id="cand-a", right_candidate_id="cand-c",
+            verdict=IdentityRelationVerdict.DIFFERENT, rationale="A≠C",
+            source="identity_judge",
         )
         self._judge_candidate(service, candidate_id="cand-c")
 
+        self.assertNotIn(_pair("cand-a", "cand-c"), judge.calls)
         (group,) = self.groups.list_groups("p1")
         self.assertEqual(group.status, IdentityGroupStatus.CONTRADICTED)
         # 모순 표시는 정확히 한 번의 상태 전환이다(재실행·재표시 멱등).
