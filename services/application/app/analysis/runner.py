@@ -50,6 +50,13 @@ class KnownCharacterNames(Protocol):
         ...
 
 
+class OpenQuestions(Protocol):
+    """아직 안 풀린 떡밥 (후보 id, 질문) — 추출 프롬프트 v10 의 회수 입력."""
+
+    def list_open_questions(self, project_id: str) -> tuple[tuple[str, str], ...]:
+        ...
+
+
 class AnalysisRunnerConfigurationError(ValueError):
     pass
 
@@ -77,6 +84,7 @@ class AnalysisExtractionRunner:
         extractor: CandidateExtractor,
         identity_judging: CandidateIdentityJudgingService | None = None,
         known_character_names: KnownCharacterNames | None = None,
+        open_questions: OpenQuestions | None = None,
     ) -> None:
         if not analysis_service.source_validation_enabled:
             raise AnalysisRunnerConfigurationError(
@@ -87,6 +95,7 @@ class AnalysisExtractionRunner:
         self._extractor = extractor
         self._identity_judging = identity_judging
         self._known_character_names = known_character_names
+        self._open_questions = open_questions
 
     async def run(
         self,
@@ -158,6 +167,10 @@ class AnalysisExtractionRunner:
                     snapshot,
                     known_character_names=self._known_character_names
                     .list_known_character_names(project_id))
+            if self._open_questions is not None:
+                snapshot = replace(
+                    snapshot,
+                    open_questions=self._open_questions.list_open_questions(project_id))
             drafts = await self._extractor.extract(snapshot)
             prepared = self._dedupe_prepared(
                 tuple(
@@ -193,7 +206,12 @@ class AnalysisExtractionRunner:
             project_id=project_id, job_id=job_id
         )
         await self._judge_candidate_identities(
-            project_id=project_id, recorded=recorded
+            project_id=project_id, recorded=recorded,
+            resolutions=tuple(
+                (result.candidate.id, item.draft.resolves_candidate_id)
+                for item, result in zip(prepared, recorded)
+                if item.draft.resolves_candidate_id is not None
+            ),
         )
         return AnalysisExtractionRunResult(
             job=succeeded,
@@ -205,7 +223,8 @@ class AnalysisExtractionRunner:
         )
 
     async def _judge_candidate_identities(
-        self, *, project_id: str, recorded: tuple[RecordAnalysisCandidateResult, ...]
+        self, *, project_id: str, recorded: tuple[RecordAnalysisCandidateResult, ...],
+        resolutions: tuple[tuple[str, str], ...] = (),
     ) -> None:
         """Slice 2 (identity grouping): link the job's fresh candidates.
 
@@ -226,6 +245,14 @@ class AnalysisExtractionRunner:
             # S-1 D3(오너 2026-09-05): run 하나가 새로 판정하는 pair 의 상한 —
             # 같은 예산을 후보마다 넘기므로 상한이 run 단위로 걸린다. 넘친 쌍은
             # relation 이 없는 채로 남아 다음 run 이 이어받는다(이월).
+            # 추출 프롬프트 v10: 추출기가 지목한 회수(답 → 원래 떡밥)를 판정보다
+            # 먼저 잇는다 — 결정적 연결이라 예산을 쓰지 않고, 뒤따르는 판정은 이
+            # relation 을 재사용한다.
+            for answer_id, question_id in resolutions:
+                self._identity_judging.link_resolution(
+                    project_id=project_id, answer_candidate_id=answer_id,
+                    question_candidate_id=question_id,
+                )
             budget = JudgingBudget(DEFAULT_MAX_NEW_RELATIONS_PER_RUN)
             for result in recorded:
                 await self._identity_judging.judge_candidate(

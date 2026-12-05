@@ -13,6 +13,7 @@ from services.application.app.analysis.prompt_templates import (
     ANALYSIS_EXTRACT_PROMPT_VERSION_V6,
     ANALYSIS_EXTRACT_PROMPT_VERSION_V7,
     ANALYSIS_EXTRACT_PROMPT_VERSION_V8,
+    ANALYSIS_EXTRACT_PROMPT_VERSION_V9,
     ANALYSIS_EXTRACT_TASK_TYPE,
     ANALYSIS_EXTRACT_TEMPLATE,
     ANALYSIS_EXTRACT_TEMPLATE_V1,
@@ -23,6 +24,7 @@ from services.application.app.analysis.prompt_templates import (
     ANALYSIS_EXTRACT_TEMPLATE_V6,
     ANALYSIS_EXTRACT_TEMPLATE_V7,
     ANALYSIS_EXTRACT_TEMPLATE_V8,
+    ANALYSIS_EXTRACT_TEMPLATE_V9,
     InMemoryPromptTemplateRepository,
     PromptTemplateConflict,
     PromptTemplateError,
@@ -83,9 +85,14 @@ _IMMUTABLE_TEMPLATE_DIGESTS = {
     ANALYSIS_EXTRACT_PROMPT_VERSION_V8: (
         "cb041faaa153ef25e122de10f81549fe4f80649a43112034d9d252325d406ad7"
     ),
-    # v9 (2026-12-05): 프로젝트가 이미 쓰는 인물 이름(known_character_names) 안내(현행).
-    ANALYSIS_EXTRACT_PROMPT_VERSION: (
+    # v9 (2026-12-05): 프로젝트가 이미 쓰는 인물 이름(known_character_names) 안내 —
+    # 같은 날 v10 등장으로 출시 동결본이다.
+    ANALYSIS_EXTRACT_PROMPT_VERSION_V9: (
         "df5e101a625c3ac7e6e5c9f18126b98c9261ccb5deb179cdcf8a06307a755dc6"
+    ),
+    # v10 (2026-12-05): 떡밥 길이(horizon)와 회수(open_questions·answer·resolves)(현행).
+    ANALYSIS_EXTRACT_PROMPT_VERSION: (
+        "9600ebe4be4029622c4e53f344c0041ed5b8831c9aa2aae77be2e226fd25b4db"
     ),
 }
 
@@ -117,7 +124,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertEqual(fetched, seeded)
         self.assertEqual(fetched.template, ANALYSIS_EXTRACT_TEMPLATE_V1)
 
-    def test_seed_analysis_extract_v9_is_current_and_keeps_v1_through_v8(self):
+    def test_seed_analysis_extract_v10_is_current_and_keeps_v1_through_v9(self):
         service = PromptTemplateService(InMemoryPromptTemplateRepository())
 
         legacy = service.seed_analysis_extract_v1()
@@ -128,7 +135,8 @@ class PromptTemplateServiceTest(unittest.TestCase):
         v6 = service.seed_analysis_extract_v6()
         v7 = service.seed_analysis_extract_v7()
         v8 = service.seed_analysis_extract_v8()
-        current = service.seed_analysis_extract_v9()
+        v9 = service.seed_analysis_extract_v9()
+        current = service.seed_analysis_extract_v10()
 
         self.assertEqual(current.version, ANALYSIS_EXTRACT_PROMPT_VERSION)
         self.assertEqual(current.template, ANALYSIS_EXTRACT_TEMPLATE)
@@ -142,6 +150,8 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertEqual(v7.template, ANALYSIS_EXTRACT_TEMPLATE_V7)
         self.assertEqual(v8.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V8)
         self.assertEqual(v8.template, ANALYSIS_EXTRACT_TEMPLATE_V8)
+        self.assertEqual(v9.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V9)
+        self.assertEqual(v9.template, ANALYSIS_EXTRACT_TEMPLATE_V9)
         self.assertEqual(legacy.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V1)
         self.assertEqual(v2.version, ANALYSIS_EXTRACT_PROMPT_VERSION_V2)
         self.assertEqual(v2.template, ANALYSIS_EXTRACT_TEMPLATE_V2)
@@ -152,6 +162,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertNotEqual(current.version, v5.version)
         self.assertNotEqual(current.version, v7.version)
         self.assertNotEqual(current.version, v8.version)
+        self.assertNotEqual(current.version, v9.version)
         self.assertIn("advisory provenance", current.template)
         self.assertIn("source_ref_catalog", current.template)
 
@@ -191,6 +202,16 @@ class PromptTemplateServiceTest(unittest.TestCase):
         self.assertNotIn("known_character_names", ANALYSIS_EXTRACT_TEMPLATE_V8)
         self.assertIn("in Korean", ANALYSIS_EXTRACT_TEMPLATE)
 
+    def test_v10_adds_horizon_and_resolution_and_v9_stays_frozen(self):
+        """v10 (2026-12-05): 떡밥 길이·회수 안내. under-strict: v10 에서 빼면
+        실패한다. over-strict: 동결 v9 에 역수입하면 실패한다. v9 의 인물 이름
+        안내는 v10 에도 남아야 한다 — 버전을 올리며 잃지 않는지 함께 본다."""
+        for phrase in ('"horizon"', "open_questions", '"resolves"', '"answer"'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, ANALYSIS_EXTRACT_TEMPLATE)
+                self.assertNotIn(phrase, ANALYSIS_EXTRACT_TEMPLATE_V9)
+        self.assertIn("known_character_names", ANALYSIS_EXTRACT_TEMPLATE)
+
     def test_optional_character_aspect_guidance_is_v4_only(self):
         """The v1.7.23 aspect line belongs to v4; v3 stays as it was deployed.
 
@@ -217,6 +238,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
             ANALYSIS_EXTRACT_PROMPT_VERSION_V6: ANALYSIS_EXTRACT_TEMPLATE_V6,
             ANALYSIS_EXTRACT_PROMPT_VERSION_V7: ANALYSIS_EXTRACT_TEMPLATE_V7,
             ANALYSIS_EXTRACT_PROMPT_VERSION_V8: ANALYSIS_EXTRACT_TEMPLATE_V8,
+            ANALYSIS_EXTRACT_PROMPT_VERSION_V9: ANALYSIS_EXTRACT_TEMPLATE_V9,
             ANALYSIS_EXTRACT_PROMPT_VERSION: ANALYSIS_EXTRACT_TEMPLATE,
         }
         # 핀 목록이 **출시된 버전 전부**를 덮는지 함께 본다. v4가 빠져 있던 것을
@@ -297,6 +319,7 @@ class PromptTemplateServiceTest(unittest.TestCase):
         deployed.seed_analysis_extract_v6()
         deployed.seed_analysis_extract_v7()
         deployed.seed_analysis_extract_v8()
+        deployed.seed_analysis_extract_v9()
 
         restarted = PromptTemplateService(repository)
         restarted.seed_analysis_extract_v1()
@@ -307,7 +330,8 @@ class PromptTemplateServiceTest(unittest.TestCase):
         restarted.seed_analysis_extract_v6()
         restarted.seed_analysis_extract_v7()
         restarted.seed_analysis_extract_v8()
-        current = restarted.seed_analysis_extract_v9()
+        restarted.seed_analysis_extract_v9()
+        current = restarted.seed_analysis_extract_v10()
 
         self.assertEqual(current.version, ANALYSIS_EXTRACT_PROMPT_VERSION)
         self.assertEqual(

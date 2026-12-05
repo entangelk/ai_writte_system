@@ -195,6 +195,9 @@ class SnapshotText:
     # 추출 프롬프트 v9(2026-12-05): 이 프로젝트가 이미 쓰는 인물 이름(빈도순).
     # 비어 있으면 요청에 싣지 않는다 — 첫 회차·공급자 없는 조립은 종전과 같다.
     known_character_names: tuple[str, ...] = ()
+    # 추출 프롬프트 v10: 아직 안 풀린 떡밥 (후보 id, 질문). id 는 서버에만 남고
+    # 모델은 요청 로컬 순번만 본다(v7 원칙).
+    open_questions: tuple[tuple[str, str], ...] = ()
 
 
 def immutable_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:

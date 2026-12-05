@@ -45,6 +45,8 @@ class AnalysisCandidateDraft:
     source_anchors: tuple[CandidateSourceAnchor, ...]
     payload: Mapping[str, Any]
     logical_key: str
+    # v10: 이 후보가 답한 떡밥 후보 id(요청의 open_questions 순번을 서버가 푼 값).
+    resolves_candidate_id: str | None = None
 
 
 class AnalysisExtractionAdapter:
@@ -150,7 +152,9 @@ class VersionedPromptAnalysisExtractionAdapter:
             # v7: 모델은 요청 로컬 순번만 내고, 영속 id/span/quote/hash는 서버가
             # 원본 SourceRef에서 조립한다. 서버 id는 LLM 요청에 들어가지 않는다.
             return parse_analysis_extraction(
-                result.content, source_refs=source_refs
+                result.content, source_refs=source_refs,
+                open_question_ids=tuple(
+                    candidate_id for candidate_id, _ in snapshot.open_questions),
             )
         except AnalysisExtractionError as first_error:
             return await self._repair_once(
@@ -172,6 +176,8 @@ class VersionedPromptAnalysisExtractionAdapter:
                 parser_error=error,
             )
         )
+        # repair 는 open_questions 를 다시 보내지 않으므로(원문·카탈로그만) 회수
+        # 지목도 받지 않는다 — 순번이 오면 범위 밖으로 거부된다.
         return parse_analysis_extraction(repair.content, source_refs=source_refs)
 
 
@@ -179,13 +185,16 @@ def parse_analysis_extraction(
     content: str,
     *,
     source_refs: Sequence[SourceRef] = (),
+    open_question_ids: Sequence[str] = (),
 ) -> tuple[AnalysisCandidateDraft, ...]:
     catalog = tuple(source_refs)
+    open_ids = tuple(open_question_ids)
     root = _json_object(content)
     raw_candidates = root.get("candidates")
     if not isinstance(raw_candidates, list):
         raise AnalysisExtractionError("candidates must be an array")
-    return tuple(_candidate_draft(item, catalog) for item in raw_candidates)
+    return tuple(
+        _candidate_draft(item, catalog, open_ids) for item in raw_candidates)
 
 
 _REPAIR_SYSTEM_PROMPT = """Repair Phase 2A analysis extraction output.
@@ -245,6 +254,7 @@ def _repair_request(
 def _candidate_draft(
     item: object,
     catalog: Sequence[SourceRef],
+    open_question_ids: Sequence[str] = (),
 ) -> AnalysisCandidateDraft:
     if not isinstance(item, Mapping):
         raise AnalysisExtractionError("candidate must be an object")
@@ -262,8 +272,10 @@ def _candidate_draft(
     provenance = _provenance(item["provenance"])
     confidence = _confidence(item["confidence"])
     source_anchors = _source_anchors(item["source_anchors"], catalog)
+    raw_payload, resolves = _split_resolution(
+        candidate_type, item["payload"], open_question_ids)
     try:
-        payload = validate_candidate_payload(candidate_type, item["payload"])
+        payload = validate_candidate_payload(candidate_type, raw_payload)
     except InvalidAnalysisPayload as exc:
         raise AnalysisExtractionError(str(exc)) from exc
     return AnalysisCandidateDraft(
@@ -277,7 +289,33 @@ def _candidate_draft(
             source_anchors=source_anchors,
             payload=payload,
         ),
+        resolves_candidate_id=resolves,
     )
+
+
+def _split_resolution(
+    candidate_type: AnalysisCandidateType,
+    raw_payload: object,
+    open_question_ids: Sequence[str],
+) -> tuple[object, str | None]:
+    """v10: payload 의 ``resolves``(요청 로컬 순번)를 떼어 떡밥 후보 id 로 푼다.
+
+    순번은 저장되지 않는다 — 서버 id 가 모델 경계를 넘지 않는 v7 원칙의 짝이다.
+    """
+    if not isinstance(raw_payload, Mapping) or "resolves" not in raw_payload:
+        return raw_payload, None
+    if candidate_type is not AnalysisCandidateType.OPEN_QUESTION_OBSERVATION:
+        raise AnalysisExtractionError("only open questions can resolve open_questions")
+    index = raw_payload["resolves"]
+    if isinstance(index, bool) or not isinstance(index, int) or not (
+        0 <= index < len(open_question_ids)
+    ):
+        raise AnalysisExtractionError(
+            "resolves must identify an item in open_questions")
+    if "answer" not in raw_payload:
+        raise AnalysisExtractionError("a resolution must carry an answer")
+    rest = {key: value for key, value in raw_payload.items() if key != "resolves"}
+    return rest, open_question_ids[index]
 
 
 def _json_object(content: str) -> Mapping[str, object]:

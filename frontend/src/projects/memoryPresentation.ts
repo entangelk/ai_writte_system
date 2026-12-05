@@ -18,7 +18,23 @@ export const MEMORY_FIELD_LABELS: Record<string, string> = {
   aspect: "측면",
   event: "사건",
   question: "질문",
+  horizon: "떡밥 길이",
+  answer: "회수된 답",
 };
+
+/** 떡밥 길이(추출 프롬프트 v10) — AI 참고값이라 사람이 고치는 것이 전제다. */
+export const HORIZON_LABELS: Record<string, string> = {
+  long: "장기 떡밥",
+  short: "단기 긴장",
+};
+
+/** payload 값의 표시 문구. 닫힌 값(horizon)만 번역하고 나머지는 그대로 보인다.
+ *  편집 폼의 초기값은 이것이 아니라 원래 값이어야 한다(서버가 닫힌 값을 검증). */
+export function payloadValueText(field: string, value: unknown): string {
+  if (typeof value !== "string") return JSON.stringify(value);
+  if (field === "horizon") return HORIZON_LABELS[value] ?? value;
+  return value;
+}
 
 export const MEMORY_PROVENANCE_LABELS: Record<string, string> = {
   source_observed: "원문 관찰",

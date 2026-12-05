@@ -109,6 +109,9 @@ from services.application.app.analysis.identity_judge import (
 from services.application.app.analysis.known_names import (
     ProjectKnownCharacterNames,
 )
+from services.application.app.analysis.open_questions import (
+    ProjectOpenQuestions,
+)
 from services.application.app.analysis.candidate_shortlist import (
     DEFAULT_CANDIDATE_SHORTLIST_LIMIT,
     VectorCandidateShortlistRetriever,
@@ -850,6 +853,7 @@ def _default_prompt_template_service() -> PromptTemplateService:
         service.seed_analysis_extract_v7()
         service.seed_analysis_extract_v8()
         service.seed_analysis_extract_v9()
+        service.seed_analysis_extract_v10()
         return service
 
     from services.application.app.analysis.prompt_template_mongo_repository import (
@@ -871,6 +875,7 @@ def _default_prompt_template_service() -> PromptTemplateService:
     service.seed_analysis_extract_v7()
     service.seed_analysis_extract_v8()
     service.seed_analysis_extract_v9()
+    service.seed_analysis_extract_v10()
     return service
 
 
@@ -993,6 +998,12 @@ def _default_analysis_runner(
             ProjectKnownCharacterNames(
                 candidates=analysis.repository, memory=memory)
             if memory is not None else None),
+        # 추출 프롬프트 v10: 아직 안 풀린 떡밥을 넘겨 이 회차의 답을 원래 떡밥에
+        # 잇는다. 회수 판정은 정체성 그룹에 기대므로 그룹 저장소가 있을 때만.
+        open_questions=(
+            ProjectOpenQuestions(
+                candidates=analysis.repository, groups=identity_groups)
+            if identity_groups is not None else None),
     )
 
 

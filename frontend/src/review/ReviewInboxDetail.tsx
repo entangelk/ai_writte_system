@@ -9,6 +9,7 @@ import {
   rejectCandidate,
   type ReviewInboxDetailItem,
 } from "../api/client";
+import { payloadValueText } from "../projects/memoryPresentation";
 
 const CANDIDATE_TYPE_LABELS: Record<string, string> = {
   character_observation: "인물",
@@ -180,7 +181,7 @@ export function ReviewInboxDetail() {
               {Object.entries(item.payload).map(([field, value]) => (
                 <div className="detail-field" key={field}>
                   <dt>{field}</dt>
-                  <dd>{renderValue(value)}</dd>
+                  <dd>{payloadValueText(field, value)}</dd>
                 </div>
               ))}
             </dl>

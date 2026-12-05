@@ -688,6 +688,69 @@ class AnalysisExtractionRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(extractor.last_snapshot.known_character_names,
                          ("인물A", "인물B"))
 
+    def _question_draft(self, key, anchor, payload, resolves=None):
+        return AnalysisCandidateDraft(
+            candidate_type=AnalysisCandidateType.OPEN_QUESTION_OBSERVATION,
+            provenance=AnalysisProvenance.SOURCE_OBSERVED,
+            confidence=0.9,
+            source_anchors=(CandidateSourceAnchor(**anchor),),
+            payload=payload,
+            logical_key=key,
+            resolves_candidate_id=resolves,
+        )
+
+    def _judging(self, repo):
+        from services.application.app.analysis.identity_groups import (
+            CandidateIdentityGroupService,
+            InMemoryCandidateIdentityGroupRepository,
+        )
+        from services.application.app.analysis.identity_judging import (
+            CandidateIdentityJudgingService,
+        )
+
+        groups = CandidateIdentityGroupService(InMemoryCandidateIdentityGroupRepository())
+        return groups, CandidateIdentityJudgingService(
+            group_service=groups, candidate_repository=repo)
+
+    async def test_runner_offers_open_questions_and_links_the_answer(self):
+        """v10 (2026-12-05): 앞 회차의 떡밥을 추출 스냅숏에 싣고, 이 회차의
+        후보가 그 답이면(resolves) 기록 뒤 같은 그룹으로 잇는다.
+        under-strict: 부착을 지우면 open_questions 단정이, 연결을 지우면
+        그룹 단정이 실패한다."""
+        saved = self._saved_source()
+        analysis_service, repo, source_adapter = self._analysis(saved["core_sot"])
+        anchor = saved["anchors"]["letter"]
+        first = await AnalysisExtractionRunner(
+            analysis_service=analysis_service, snapshot_loader=source_adapter,
+            extractor=_StaticExtractor((self._question_draft(
+                "q-1", anchor, {"question": "편지는 누가 보냈나?"}),)),
+        ).run(project_id=saved["project_id"], snapshot_id=saved["snapshot_id"],
+              idempotency_key="ep-1")
+        (question,) = first.candidates
+        groups, judging = self._judging(repo)
+
+        class _Open:
+            def list_open_questions(self, project_id):
+                return ((question.id, "편지는 누가 보냈나?"),)
+
+        extractor = _RecordingExtractor((self._question_draft(
+            "a-1", anchor,
+            {"question": "편지는 누가 보냈나?", "answer": "민아의 언니"},
+            resolves=question.id),))
+        second = await AnalysisExtractionRunner(
+            analysis_service=analysis_service, snapshot_loader=source_adapter,
+            extractor=extractor, identity_judging=judging, open_questions=_Open(),
+        ).run(project_id=saved["project_id"], snapshot_id=saved["snapshot_id"],
+              idempotency_key="ep-2")
+
+        self.assertEqual(extractor.last_snapshot.open_questions,
+                         ((question.id, "편지는 누가 보냈나?"),))
+        (answer,) = second.candidates
+        (group,) = groups.list_groups(saved["project_id"])
+        self.assertEqual(
+            {m.candidate_id for m in groups.list_members(saved["project_id"], group.group_id)},
+            {question.id, answer.id})
+
     async def test_runner_without_a_names_provider_sends_no_names(self):
         saved = self._saved_source()
         analysis_service, _repo, source_adapter = self._analysis(saved["core_sot"])

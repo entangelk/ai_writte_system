@@ -18,6 +18,7 @@ import {
   type ReviewInboxItem,
   type ReviewInboxListResponse,
 } from "../api/client";
+import { payloadValueText } from "../projects/memoryPresentation";
 
 // The frontend never recomputes eligibility. Each button is rendered from the
 // server's affordance (`eligible` drives `disabled`, `reason` fills the title),
@@ -42,6 +43,8 @@ const PAYLOAD_FIELD_LABELS: Record<string, string> = {
   observation: "관찰",
   event: "사건",
   question: "미해결 질문",
+  horizon: "떡밥 길이",
+  answer: "회수된 답",
 };
 
 // Slice 6 — the server's step literals. Unknown values render verbatim rather
@@ -58,9 +61,6 @@ const GROUP_STATUS_NOTES: Record<string, string> = {
   contradicted: "상충하는 판정이 있는 그룹입니다. 승인 전에 후보를 직접 확인하세요.",
 };
 
-function renderPayloadValue(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
 
 function findAffordance(
   actions: ReviewAffordance[],
@@ -370,7 +370,7 @@ export function ReviewInbox() {
             {Object.entries(item.payload).map(([key, value]) => (
               <div key={key}>
                 <dt>{PAYLOAD_FIELD_LABELS[key] ?? key}</dt>
-                <dd>{renderPayloadValue(value)}</dd>
+                <dd>{payloadValueText(key, value)}</dd>
               </div>
             ))}
           </dl>

@@ -13,6 +13,7 @@ import {
   memoryProvenanceLabel,
   memoryTitle,
   memoryTypeLabel,
+  payloadValueText,
 } from "./memoryPresentation";
 
 function renderValue(value: unknown): string {
@@ -448,7 +449,7 @@ export function CanonicalMemoryPage({
                       {Object.entries(entry.payload).map(([field, value]) => (
                         <div className="detail-field" key={field}>
                           <dt>{memoryFieldLabel(field)}</dt>
-                          <dd>{renderValue(value)}</dd>
+                          <dd>{payloadValueText(field, value)}</dd>
                         </div>
                       ))}
                       <div className="detail-field">

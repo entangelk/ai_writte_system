@@ -26,6 +26,14 @@ _REQUIRED_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
 # must still be a non-empty string; unknown fields remain rejected.
 _OPTIONAL_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
     AnalysisCandidateType.CHARACTER_OBSERVATION: ("aspect",),
+    # 추출 프롬프트 v10(2026-12-05): 떡밥의 길이(AI 참고값)와 회수된 답. 둘 다
+    # 선택이라 기존 {question} 은 그대로 유효하다(마이그레이션 없음).
+    AnalysisCandidateType.OPEN_QUESTION_OBSERVATION: ("horizon", "answer"),
+}
+
+#: 닫힌 값만 받는 선택 필드. 자유 문자열이면 타임라인 분류가 흐려진다.
+_ENUM_FIELDS: Mapping[str, frozenset[str]] = {
+    "horizon": frozenset({"long", "short"}),
 }
 
 
@@ -55,5 +63,9 @@ def validate_candidate_payload(
         value = payload[field]
         if not isinstance(value, str) or not value:
             raise InvalidAnalysisPayload("payload fields must be non-empty strings")
+        allowed = _ENUM_FIELDS.get(field)
+        if allowed is not None and value not in allowed:
+            raise InvalidAnalysisPayload(
+                f"payload field {field} must be one of {sorted(allowed)}")
         normalized[field] = value
     return normalized

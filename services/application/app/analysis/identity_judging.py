@@ -67,6 +67,10 @@ from services.application.app.memory.scope import normalize_name
 #: 판정은 성공 경로 뒤·격리 경계 안이라 상한을 걸어도 run 결과는 무변이다.
 DEFAULT_MAX_NEW_RELATIONS_PER_RUN = 20
 
+#: 추출기가 "이 회차가 저 떡밥의 답"이라고 지목해 만든 relation 의 출처
+#: (추출 프롬프트 v10, 2026-12-05). judge 판정(``identity_judge``)과 구별된다.
+RESOLUTION_LINK_SOURCE = "extractor_resolution"
+
 
 @dataclass(slots=True)
 class JudgingBudget:
@@ -245,6 +249,43 @@ class CandidateIdentityJudgingService:
             reused_pair_ids=tuple(reused),
             group_id=group.group_id if group is not None else None,
         )
+
+    def link_resolution(
+        self, *, project_id: str, answer_candidate_id: str,
+        question_candidate_id: str,
+    ) -> CandidateIdentityGroup | None:
+        """회수된 답을 원래 떡밥과 같은 그룹으로 잇는다 — LLM 판정 없이.
+
+        추출기가 요청의 ``open_questions`` 순번으로 지목한 결정적 연결이다. 질문이
+        그 사이 승인·거절됐거나(needs_review 이탈) 다른 프로젝트·타입이면 잇지
+        않고 ``None`` — 분석 job 은 이미 성공했고 연결은 부가 정보다.
+        """
+        answer = self._candidates.get_candidate(answer_candidate_id)
+        question = self._candidates.get_candidate(question_candidate_id)
+        for candidate in (answer, question):
+            if (
+                candidate is None
+                or candidate.project_id != project_id
+                or candidate.status is not AnalysisCandidateStatus.NEEDS_REVIEW
+                or candidate.candidate_type
+                is not AnalysisCandidateType.OPEN_QUESTION_OBSERVATION
+            ):
+                return None
+        candidate_type = AnalysisCandidateType.OPEN_QUESTION_OBSERVATION
+        left, right = normalize_relation_pair(answer_candidate_id, question_candidate_id)
+        group = self._ensure_same_group(project_id, candidate_type, left, right)
+        if self._groups.get_relation(project_id, candidate_type, left, right) is None:
+            self._groups.record_relation(
+                project_id=project_id,
+                candidate_type=candidate_type,
+                left_candidate_id=left,
+                right_candidate_id=right,
+                verdict=IdentityRelationVerdict.SAME,
+                rationale="추출기가 이 회차를 이 떡밥의 답으로 지목했다.",
+                source=RESOLUTION_LINK_SOURCE,
+                group_id=group.group_id,
+            )
+        return group
 
     # --- shortlist -------------------------------------------------------
 

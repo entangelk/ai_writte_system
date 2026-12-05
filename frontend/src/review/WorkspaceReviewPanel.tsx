@@ -14,6 +14,7 @@ import {
   type ReviewSourcePointer,
 } from "../api/client";
 import { buildEntries } from "./reviewEntries";
+import { payloadValueText } from "../projects/memoryPresentation";
 
 type Props = {
   projectId: string;
@@ -32,6 +33,8 @@ const FIELD_LABELS: Record<string, string> = {
   observation: "관찰",
   event: "사건",
   question: "미해결 질문",
+  horizon: "떡밥 길이",
+  answer: "회수된 답",
 };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -293,7 +296,7 @@ export function WorkspaceReviewPanel({
           {draft === null ? (
             <dl className="rail-detail-fields">
               {Object.entries(detail.payload).map(([key, value]) => (
-                <div key={key}><dt>{FIELD_LABELS[key] ?? key}</dt><dd>{renderValue(value)}</dd></div>
+                <div key={key}><dt>{FIELD_LABELS[key] ?? key}</dt><dd>{payloadValueText(key, value)}</dd></div>
               ))}
             </dl>
           ) : (

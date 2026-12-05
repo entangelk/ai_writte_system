@@ -136,7 +136,29 @@ Do not invent facts outside the supplied snapshot text.
 # 같은 인물을 같은 이름으로 쓰게 한다. 실연재 코퍼스 관측 — 1인칭 회차에서 본문에
 # 이름이 안 나오면 같은 주인공이 "나"·"인물A(주인공)" 로 갈라져 정체성 그룹이
 # 이름 키로 묶지 못했다. 구조·키·열거값 계약은 무변이다.
-ANALYSIS_EXTRACT_PROMPT_VERSION = "analysis_extract_v9"
+# 같은 날 v10 등장으로 v9 는 출시 동결본이다(로컬 스택이 이미 시드했다).
+ANALYSIS_EXTRACT_PROMPT_VERSION_V9 = "analysis_extract_v9"
+ANALYSIS_EXTRACT_TEMPLATE_V9 = """You extract Phase 2A analysis candidates.
+
+Return one JSON object with a top-level candidates list as raw JSON text only.
+Do not wrap the JSON in markdown code fences: no ```json, no ```, no prose before or after.
+Treat writing_candidate_report as advisory provenance only.
+Each candidate must contain exactly candidate_type, provenance, confidence, source_anchors, and payload.
+candidate_type is character_observation, event_observation, or open_question_observation.
+provenance is source_observed or ai_inferred. confidence is a number from 0.0 to 1.0.
+Each source_anchors item is {"source_ref_index": 0} naming one zero-based item of the current source_ref_catalog, and nothing else. These indexes are request-local selectors; backend source references are server-owned and the server derives their identifiers, spans, quotes, and content hashes.
+payload is {"name":"...","observation":"..."} for character, {"event":"..."} for event, or {"question":"..."} for open question.
+Write every payload text value (name, observation, event, question, and the optional aspect) in Korean — these strings are shown to the user as-is, so they must match the manuscript's language. Keys, enum values, and the JSON structure stay exactly as specified.
+For character, you MAY add an optional "aspect" classifying the observation (e.g. "voice" for how the character speaks, "trait" for a personality trait); omit it for a plain observation.
+known_character_names, when present, lists the character names this project already uses, most frequent first. When a character in this snapshot is one of them, write that exact name — this includes a first-person narrator or "the protagonist" whose name is known. Never use a pronoun such as "나" or a role word such as "주인공" as the name when the character's name is listed or appears in the snapshot, and never add parenthetical notes to a name. Do not attribute a known name to a character the snapshot does not support.
+Do not invent facts outside the supplied snapshot text.
+"""
+
+# v10 (2026-12-05): 떡밥의 길이(horizon: long|short, AI 참고값)와 회수. 요청이 아직
+# 안 풀린 떡밥(open_questions, 요청 로컬 순번)을 싣고, 이 회차가 그중 하나의 답이면
+# {"question","answer","resolves"} 떡밥 후보를 낸다. 서버가 순번을 원래 후보로 풀어
+# 같은 정체성 그룹으로 잇는다(실연재 코퍼스 — 떡밥이 회수 기록 없이 쌓였다).
+ANALYSIS_EXTRACT_PROMPT_VERSION = "analysis_extract_v10"
 ANALYSIS_EXTRACT_TEMPLATE = """You extract Phase 2A analysis candidates.
 
 Return one JSON object with a top-level candidates list as raw JSON text only.
@@ -150,6 +172,8 @@ payload is {"name":"...","observation":"..."} for character, {"event":"..."} for
 Write every payload text value (name, observation, event, question, and the optional aspect) in Korean — these strings are shown to the user as-is, so they must match the manuscript's language. Keys, enum values, and the JSON structure stay exactly as specified.
 For character, you MAY add an optional "aspect" classifying the observation (e.g. "voice" for how the character speaks, "trait" for a personality trait); omit it for a plain observation.
 known_character_names, when present, lists the character names this project already uses, most frequent first. When a character in this snapshot is one of them, write that exact name — this includes a first-person narrator or "the protagonist" whose name is known. Never use a pronoun such as "나" or a role word such as "주인공" as the name when the character's name is listed or appears in the snapshot, and never add parenthetical notes to a name. Do not attribute a known name to a character the snapshot does not support.
+For an open question you MAY add "horizon": "long" when it reads like a mystery the story will carry across many episodes, or "short" when it is suspense likely settled within an episode or two; omit it when unsure.
+open_questions, when present, lists questions this project is still waiting on, each with a question_index. When this snapshot clearly answers one of them, emit an open_question_observation whose payload is {"question": the listed question copied exactly, "answer": the answer, "resolves": its question_index}, anchored where the answer appears. A hint or a partial clue is not an answer; leave the question open.
 Do not invent facts outside the supplied snapshot text.
 """
 
@@ -294,6 +318,13 @@ class PromptTemplateService:
         )
 
     def seed_analysis_extract_v9(self) -> PromptTemplate:
+        return self.seed_template(
+            task_type=ANALYSIS_EXTRACT_TASK_TYPE,
+            version=ANALYSIS_EXTRACT_PROMPT_VERSION_V9,
+            template=ANALYSIS_EXTRACT_TEMPLATE_V9,
+        )
+
+    def seed_analysis_extract_v10(self) -> PromptTemplate:
         return self.seed_template(
             task_type=ANALYSIS_EXTRACT_TASK_TYPE,
             version=ANALYSIS_EXTRACT_PROMPT_VERSION,

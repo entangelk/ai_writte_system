@@ -47,6 +47,11 @@ def build_analysis_extract_request(
         # 한다. 권위 카탈로그보다 앞에 둔다(아래 주석의 "마지막 네임스페이스").
         **({"known_character_names": list(snapshot.known_character_names)}
            if snapshot.known_character_names else {}),
+        # v10: 아직 안 풀린 떡밥 — 모델은 순번으로 지목한다(서버 id 는 숨긴다).
+        **({"open_questions": [
+            {"question_index": index, "question": question}
+            for index, (_candidate_id, question) in enumerate(snapshot.open_questions)
+        ]} if snapshot.open_questions else {}),
         # Keep the authoritative namespace after the advisory report in the
         # serialized prompt. Small local models overweight the last identifier
         # namespace they see; putting the current catalog here makes the
