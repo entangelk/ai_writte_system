@@ -145,7 +145,9 @@ class ResolutionParsingTest(unittest.TestCase):
             self._parse(_item({"question": "q", "resolves": 0}))
 
     def test_only_open_questions_resolve(self):
-        with self.assertRaises(AnalysisExtractionError):
+        # 이유까지 잠근다 — 타입 검사가 빠지면 "answer 없음"으로 우연히 거절되어
+        # 엉뚱한 사유가 감사 기록에 남는다(변이 6 에서 확인).
+        with self.assertRaisesRegex(AnalysisExtractionError, "only open questions"):
             self._parse(_item({"name": "n", "observation": "o", "resolves": 0},
                               candidate_type="character_observation"))
 
