@@ -27,8 +27,13 @@ class MemoryScope:
 
 
 def normalize_name(name: str) -> str:
-    """Deterministic name normalization: collapse whitespace, casefold."""
-    return " ".join(name.split()).casefold()
+    """Deterministic name normalization: drop whitespace, casefold.
+
+    공백은 접는 것이 아니라 **없앤다**(2026-12-05 실연재 코퍼스): 한국어 이름은
+    띄어쓰기가 흔들려(`홍길동`·`홍 길동`) 같은 인물이 두 정체성으로 갈라졌다.
+    저장된 scope 는 이 규칙 이전 값일 수 있으므로 대조하는 쪽은 저장값이 아니라
+    본문에서 다시 계산한다(``analysis/compare.py``)."""
+    return "".join(name.split()).casefold()
 
 
 def derive_scope(

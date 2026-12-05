@@ -297,7 +297,9 @@ class AnalysisCompareService:
             entry
             for entry in self._memory.list_memories(project_id=project_id)
             if entry.status is MemoryStatus.CANONICAL
-            and entry.scope == scope
+            # 저장된 scope 가 아니라 본문에서 다시 계산한다 — 정규화 규칙이 바뀌어도
+            # (2026-12-05 공백 제거) 옛 정본이 대조에서 빠지지 않는다.
+            and derive_scope(entry.memory_type, entry.payload) == scope
             # D6: self-exclusion — a candidate does not compare against the
             # memory its own job promoted (that is always no_change noise).
             and entry.analysis_job_id != job_id

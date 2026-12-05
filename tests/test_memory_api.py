@@ -291,7 +291,7 @@ class MemoryReadScopeSerializationTest(unittest.TestCase):
         self.assertEqual(fetched.status_code, 200)
         self.assertEqual(
             fetched.json()["scope"],
-            {"scope_type": "character", "scope_id": "ariel song"},
+            {"scope_type": "character", "scope_id": "arielsong"},
         )
 
     def test_listing_memory_carries_the_deterministic_scope(self):
@@ -305,7 +305,7 @@ class MemoryReadScopeSerializationTest(unittest.TestCase):
 
         self.assertEqual(
             [entry["scope"] for entry in listed],
-            [{"scope_type": "character", "scope_id": "ariel song"}],
+            [{"scope_type": "character", "scope_id": "arielsong"}],
         )
 
     def test_a_taxonomy_without_identity_serializes_scope_as_null(self):

@@ -250,7 +250,7 @@ class AnalysisCompareApiTest(unittest.TestCase):
         listed = client.get(f"/projects/{project_id}/memory").json()["memory"]
         self.assertEqual(
             listed[0]["scope"],
-            {"scope_type": "character", "scope_id": "ariel song"},
+            {"scope_type": "character", "scope_id": "arielsong"},
         )
 
     def test_env_configured_default_factory_wires_real_judge(self):

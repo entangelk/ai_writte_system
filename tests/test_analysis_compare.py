@@ -195,6 +195,31 @@ class CompareMatchTest(unittest.TestCase):
         self.assertIsNotNone(proposal.matched_memory_id)
         self.assertEqual(len(judge.calls), 1)
 
+    def test_canonical_stored_under_the_old_spaced_scope_still_matches(self):
+        """정규화가 공백을 없애게 바뀐 뒤(2026-12-05)에도, 그 전에 `홍 길동`
+        scope 로 저장된 정본이 새 후보 `홍길동` 과 대조된다 — 대조는 저장된
+        scope 가 아니라 정본 본문에서 다시 계산한 scope 로 한다(마이그레이션 없음).
+        under-strict: 저장값으로 대조하면 매칭이 없어 create 가 되어 실패한다."""
+        from dataclasses import replace
+
+        from services.application.app.memory.scope import MemoryScope
+
+        prior = _candidate(candidate_id="prior", job_id="job-prior",
+                           payload={"name": "홍 길동", "observation": "x"})
+        memory = _memory_service_with(prior)
+        repo = memory._repo
+        for entry in list(repo.memories.values()):
+            repo.update_memory(replace(
+                entry, scope=MemoryScope(scope_type="character", scope_id="홍 길동")))
+        judge = FakeJudge(CompareAction.ADD_EVIDENCE)
+        service = AnalysisCompareService(memory_service=memory, judge=judge)
+
+        [proposal] = _compare(service, [_candidate(
+            candidate_id="cur", payload={"name": "홍길동", "observation": "y"})])
+
+        self.assertEqual(proposal.action, CompareAction.ADD_EVIDENCE)
+        self.assertEqual(len(judge.calls), 1)
+
     def test_match_uses_normalized_name(self):
         prior = _candidate(
             candidate_id="prior", job_id="job-prior",
