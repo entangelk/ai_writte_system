@@ -44,6 +44,11 @@ step을 재실행하지 않는다.
   재호출이 이어간다). 응답은 step 상태를 싣는다 — 부분 실패는 성공처럼
   닫지 않는다(Slice 6 전제).
 * **그룹·멤버·relation 행은 승인도 바꾸지 않는다**(D3=A — 거절과 대칭).
+* **떡밥의 답은 정본에 남는다**(SoT v1.9.6, 2026-12-05): 추출 프롬프트 v10 이
+  회수(답을 가진 떡밥 후보)를 원래 떡밥과 한 그룹으로 잇는다. 그 그룹을 승인할
+  때 — 답 없는 canonical 에 답을 가진 멤버가 오면 판정 없이 ``update``(답이
+  정본에 올라간다), 답 있는 canonical 을 답 없는 멤버가 ``update`` 하려 하면
+  ``add_evidence`` 로 낮춘다(답을 지우지 않는다). 그 밖은 judge 판정 그대로.
 """
 
 from __future__ import annotations
@@ -526,9 +531,12 @@ class CandidateIdentityGroupReviewService:
                 )
                 continue
             try:
-                proposal = await self._compare.judge_against(
-                    candidate=candidate, memory=canonical
-                )
+                if _brings_an_answer(candidate, canonical):
+                    proposal = None
+                else:
+                    proposal = await self._compare.judge_against(
+                        candidate=candidate, memory=canonical
+                    )
             except (ProviderError, InvalidJudgeResult) as exc:
                 # D4=A — 그 step=failed·패스 종료. 스토리지 503과 다르게 이건
                 # 멤버 국소 실패라 200 응답에 상태로 남는다.
@@ -544,7 +552,11 @@ class CandidateIdentityGroupReviewService:
                     steps=steps, previous=doc,
                 )
                 break
-            if proposal.action is CompareAction.CONFLICT:
+            action = (
+                CompareAction.UPDATE if proposal is None
+                else _keep_the_answer(candidate, canonical, proposal.action)
+            )
+            if action is CompareAction.CONFLICT:
                 self._review_queue.enqueue(
                     project_id=project_id, job_id=candidate.job_id,
                     candidate_id=candidate_id,
@@ -564,7 +576,7 @@ class CandidateIdentityGroupReviewService:
             else:
                 applied_step = await self._apply_to_canonical(
                     project_id=project_id, candidate=candidate,
-                    action=proposal.action, canonical=canonical,
+                    action=action, canonical=canonical,
                 )
                 steps[candidate_id] = applied_step
                 # 버전 적용 뒤의 최신 canonical — 다음 멤버는 이것을 본다.
@@ -696,3 +708,30 @@ def _step(
         candidate_id=candidate_id, status=status,
         action=None, memory_id=None, version=None, error=None,
     )
+
+
+def _is_open_question(candidate) -> bool:
+    return candidate.candidate_type is AnalysisCandidateType.OPEN_QUESTION_OBSERVATION
+
+
+def _brings_an_answer(candidate, canonical: MemoryEntry) -> bool:
+    """답을 가진 떡밥 멤버가 답 없는 canonical 로 온다 — 판정할 것이 없다."""
+    return (
+        _is_open_question(candidate)
+        and "answer" in candidate.payload
+        and "answer" not in canonical.payload
+    )
+
+
+def _keep_the_answer(
+    candidate, canonical: MemoryEntry, action: CompareAction
+) -> CompareAction:
+    """답 없는 멤버의 ``update`` 가 canonical 의 답을 지우지 않게 낮춘다."""
+    if (
+        action is CompareAction.UPDATE
+        and _is_open_question(candidate)
+        and "answer" in canonical.payload
+        and "answer" not in candidate.payload
+    ):
+        return CompareAction.ADD_EVIDENCE
+    return action

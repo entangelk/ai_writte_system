@@ -98,6 +98,7 @@ from tests.auth_support import authenticate
 from tests.test_llm_call_sites import _observed
 
 CHARACTER = AnalysisCandidateType.CHARACTER_OBSERVATION
+QUESTION = AnalysisCandidateType.OPEN_QUESTION_OBSERVATION
 
 
 class _FixedClock:
@@ -239,29 +240,30 @@ def _build(judge=None, *, audit=None, approval_repository=None):
     }
 
 
-def _seed_candidate(analysis, *, project_id, logical_key, payload=None):
+def _seed_candidate(analysis, *, project_id, logical_key, payload=None,
+                    candidate_type=CHARACTER):
     job = analysis.create_job(
         project_id=project_id, snapshot_id="snapshot-1",
         idempotency_key=f"run-{logical_key}",
     ).job
     task = analysis.create_task(
-        project_id=project_id, job_id=job.id, candidate_type=CHARACTER
+        project_id=project_id, job_id=job.id, candidate_type=candidate_type
     )
     return analysis.record_candidate(
         project_id=project_id, task_id=task.id, logical_key=logical_key,
-        candidate_type=CHARACTER, action=AnalysisCandidateAction.CREATE,
+        candidate_type=candidate_type, action=AnalysisCandidateAction.CREATE,
         provenance=AnalysisProvenance.SOURCE_OBSERVED, confidence=0.5,
         source_ref_ids=(f"source-{logical_key}",),
         payload=payload or {"name": "Ariel", "observation": "brave"},
     ).candidate
 
 
-def _open_group(groups, project_id, *candidates):
-    group = groups.create_group(project_id, CHARACTER)
+def _open_group(groups, project_id, *candidates, candidate_type=CHARACTER):
+    group = groups.create_group(project_id, candidate_type)
     for candidate in candidates:
         groups.add_member(
             project_id=project_id, group_id=group.group_id,
-            candidate_id=candidate.id, candidate_type=CHARACTER,
+            candidate_id=candidate.id, candidate_type=candidate_type,
         )
     return group
 
@@ -437,6 +439,62 @@ class GroupNameCorrectionTest(unittest.TestCase):
         )
         event_path = f"/projects/{w['project_id']}/analysis/review-inbox/groups/{event_group.group_id}/correct-name"
         self.assertEqual(w["client"].post(event_path, json={"expected_revision": 0, "name": "Mina"}).status_code, 400)
+
+
+class AnsweredThreadApprovalTest(unittest.TestCase):
+    """SoT v1.9.6 — 회수된 떡밥 그룹을 승인하면 답이 정본에 남는다.
+
+    추출 프롬프트 v10 이 답을 가진 떡밥 후보를 원래 떡밥과 한 그룹으로 잇는다.
+    - under-strict: 규칙이 없으면 judge 가 add_evidence/no_change 를 낼 때 답이
+      정본에 안 올라가고(1), 답 없는 멤버의 update 가 답을 지운다(2).
+    - over-strict: 인물 그룹이나 답 없는 떡밥끼리는 judge 판정을 그대로 따른다(3·4).
+    """
+
+    def _thread(self, judge, first, second):
+        w = _build(judge)
+        a = _seed_candidate(w["analysis"], project_id=w["project_id"],
+                            logical_key="a", payload=first, candidate_type=QUESTION)
+        b = _seed_candidate(w["analysis"], project_id=w["project_id"],
+                            logical_key="b", payload=second, candidate_type=QUESTION)
+        group = _open_group(w["groups"], w["project_id"], a, b, candidate_type=QUESTION)
+        response = _approve(w["client"], w["project_id"], group.group_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        canonical = w["memory"].get_memory(
+            project_id=w["project_id"], memory_id=payload["canonical_memory_id"])
+        return payload, canonical, b
+
+    def test_an_answer_reaches_the_canonical_without_a_judge_call(self):
+        judge = _ScriptedJudge(_add_evidence())
+        payload, canonical, b = self._thread(
+            judge, {"question": "게이트의 정체는?"},
+            {"question": "게이트의 정체는?", "answer": "실험장"})
+        self.assertEqual(_step_by(payload, b.id)["action"], "update")
+        self.assertEqual(canonical.payload["answer"], "실험장")
+        self.assertEqual(judge.calls, [])
+
+    def test_an_unanswered_update_never_erases_the_answer(self):
+        payload, canonical, b = self._thread(
+            _ScriptedJudge(_update()),
+            {"question": "게이트의 정체는?", "answer": "실험장"},
+            {"question": "게이트는 무엇인가?"})
+        self.assertEqual(_step_by(payload, b.id)["action"], "add_evidence")
+        self.assertEqual(canonical.payload["answer"], "실험장")
+
+    def test_unanswered_questions_follow_the_judge(self):
+        judge = _ScriptedJudge(_update())
+        payload, canonical, b = self._thread(
+            judge, {"question": "게이트의 정체는?"}, {"question": "게이트는 무엇인가?"})
+        self.assertEqual(_step_by(payload, b.id)["action"], "update")
+        self.assertEqual(canonical.payload["question"], "게이트는 무엇인가?")
+        self.assertEqual(len(judge.calls), 1)
+
+    def test_a_conflict_on_an_answered_canonical_stays_a_conflict(self):
+        payload, _canonical, b = self._thread(
+            _ScriptedJudge(_conflict()),
+            {"question": "게이트의 정체는?", "answer": "실험장"},
+            {"question": "다른 질문인가?"})
+        self.assertEqual(_step_by(payload, b.id)["action"], "conflict")
 
 
 class GroupApproveOrchestrationTest(unittest.TestCase):
