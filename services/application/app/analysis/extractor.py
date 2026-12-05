@@ -161,6 +161,8 @@ class VersionedPromptAnalysisExtractionAdapter:
                 request=request,
                 error=str(first_error),
                 source_refs=source_refs,
+                open_question_ids=tuple(
+                    candidate_id for candidate_id, _ in snapshot.open_questions),
             )
 
     async def _repair_once(
@@ -169,6 +171,7 @@ class VersionedPromptAnalysisExtractionAdapter:
         request: ChatCompletionRequest,
         error: str,
         source_refs: tuple[SourceRef, ...],
+        open_question_ids: tuple[str, ...] = (),
     ) -> tuple[AnalysisCandidateDraft, ...]:
         repair = await self._provider.generate(
             _repair_request(
@@ -176,9 +179,11 @@ class VersionedPromptAnalysisExtractionAdapter:
                 parser_error=error,
             )
         )
-        # repair 는 open_questions 를 다시 보내지 않으므로(원문·카탈로그만) 회수
-        # 지목도 받지 않는다 — 순번이 오면 범위 밖으로 거부된다.
-        return parse_analysis_extraction(repair.content, source_refs=source_refs)
+        # v1.9.6: repair 도 본 요청의 open_questions(같은 순번)를 다시 실으므로
+        # 회수 지목을 같은 id 열로 푼다.
+        return parse_analysis_extraction(
+            repair.content, source_refs=source_refs,
+            open_question_ids=open_question_ids)
 
 
 def parse_analysis_extraction(
@@ -207,7 +212,9 @@ Each candidate must contain exactly these fields:
 - provenance: source_observed or ai_inferred
 - confidence: number from 0.0 to 1.0
 - source_anchors: non-empty array of {"source_ref_index": 0} naming a zero-based item in the request-local catalog — identifiers, span, quote, and content_hash are derived by the server, so emit nothing else
-- payload: character_observation requires {"name": "...", "observation": "..."} and may add an optional "aspect" (e.g. "voice", "trait"); event_observation requires {"event": "..."}; open_question_observation requires {"question": "..."}
+- payload: character_observation requires {"name": "...", "observation": "..."} and may add an optional "aspect" (e.g. "voice", "trait"); event_observation requires {"event": "..."}; open_question_observation requires {"question": "..."} and may add an optional "horizon" ("long" or "short"), and, only when this text answers an item of open_questions, "answer" (the answer) with "resolves" (that item's question_index)
+
+If known_character_names is given, name a character exactly as listed when the text refers to that character.
 
 Write every payload text value (name, observation, event, question, and the optional aspect) in Korean — these strings are shown to the user as-is. Keys, enum values, and the JSON structure stay exactly as specified.
 
@@ -229,6 +236,13 @@ def _repair_request(
         # the boundary that v7 closes.
         "snapshot_raw_text": original_payload["snapshot"]["raw_text"],
         "authoritative_source_ref_catalog": original_payload["source_ref_catalog"],
+        # v1.9.6: 본 요청의 이름·떡밥 목록을 그대로 다시 싣는다 — 빠지면 repair 가
+        # 이름 갈래를 다시 만들고 회수를 버린다. 둘 다 서버 id 가 없는 투영이다.
+        **{
+            key: original_payload[key]
+            for key in ("known_character_names", "open_questions")
+            if key in original_payload
+        },
     }
     return ChatCompletionRequest(
         messages=(

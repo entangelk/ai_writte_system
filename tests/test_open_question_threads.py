@@ -17,6 +17,7 @@ import unittest
 
 from services.application.app.analysis.extractor import (
     AnalysisExtractionError,
+    VersionedPromptAnalysisExtractionAdapter,
     parse_analysis_extraction,
 )
 from services.application.app.analysis.identity_groups import (
@@ -53,6 +54,7 @@ from services.application.app.analysis.schema import (
 )
 from services.application.app.analysis.service import InMemoryAnalysisRepository
 from services.application.app.core_sot.models import SourceRef
+from services.llm_gateway.app.provider import FakeLLMProvider, GenerationResult
 
 QUESTION = AnalysisCandidateType.OPEN_QUESTION_OBSERVATION
 CHARACTER = AnalysisCandidateType.CHARACTER_OBSERVATION
@@ -186,6 +188,55 @@ class OpenQuestionsInTheRequestTest(unittest.TestCase):
     def test_no_open_questions_leaves_the_key_out(self):
         payload = json.loads(self._request(()).messages[1].content)
         self.assertNotIn("open_questions", payload)
+
+
+class _OneRefCatalog:
+    def list_source_refs(self, *, project_id, snapshot_id):
+        return (_REF,)
+
+
+class RepairKeepsTheThreadsTest(unittest.TestCase):
+    """v1.9.6: 형식 오류 뒤 repair 재요청도 이름·떡밥 목록을 싣고 회수를 푼다.
+
+    - under-strict: repair 가 목록을 안 실으면 둘째 셀의 payload 단정이, 회수를
+      안 풀면 첫 셀의 ``resolves_candidate_id`` 단정이 실패한다.
+    - over-strict: 목록이 없던 요청의 repair 에 빈 키를 만들어 넣으면 셋째 셀이 실패한다.
+    """
+
+    def _extract(self, *, open_questions=(), names=()):
+        provider = FakeLLMProvider([
+            GenerationResult(model="m", content="not json", finish_reason="stop"),
+            GenerationResult(model="m", finish_reason="stop", content=_content(
+                _item({"question": "게이트의 정체는?", "answer": "실험장", "resolves": 0})
+                if open_questions else _item({"question": "새 떡밥?"}))),
+        ])
+        templates = PromptTemplateService(InMemoryPromptTemplateRepository())
+        templates.seed_analysis_extract_v10()
+        adapter = VersionedPromptAnalysisExtractionAdapter(
+            provider, prompt_templates=templates, source_ref_catalog=_OneRefCatalog())
+        drafts = asyncio.run(adapter.extract(SnapshotText(
+            project_id="project-1", snapshot_id="snapshot-1", raw_text="민아",
+            content_hash="hash-1", block_ids=("block-1",),
+            open_questions=open_questions, known_character_names=names,
+        )))
+        return drafts, json.loads(provider.requests[1].messages[1].content)
+
+    def test_a_repaired_answer_still_resolves_its_question(self):
+        (draft,), _ = self._extract(open_questions=(("cand-q1", "게이트의 정체는?"),))
+        self.assertEqual(draft.resolves_candidate_id, "cand-q1")
+
+    def test_the_repair_request_carries_names_and_open_questions(self):
+        _, repair = self._extract(
+            open_questions=(("cand-q1", "게이트의 정체는?"),), names=("민아",))
+        self.assertEqual(repair["known_character_names"], ["민아"])
+        self.assertEqual(repair["open_questions"],
+                         [{"question_index": 0, "question": "게이트의 정체는?"}])
+        self.assertNotIn("cand-q1", json.dumps(repair, ensure_ascii=False))
+
+    def test_a_request_without_lists_repairs_without_them(self):
+        _, repair = self._extract()
+        self.assertNotIn("open_questions", repair)
+        self.assertNotIn("known_character_names", repair)
 
 
 class ResolutionLinkTest(unittest.TestCase):
