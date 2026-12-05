@@ -16,6 +16,8 @@
 - 두 결정 모두 브리프 추천대로 진행했다(기억: 추천이 있으면 실행). 브리프: `docs/plans/identity-judging-fanout-and-name-drift-decisions.md`.
 - **30화 분석 후 제안 4개 중 1·3·4 승인**(오너: *"1,3,4 바로 진행하면 될꺼같아"*) — ① 이름 공백 무시, ③ 떡밥 장기/단기 구분, ④ 떡밥 회수 상태. ② 사건 판정 제한은 v1.9.3 비교 실행 결과를 보고 정하기로 보류.
 - **장기/단기는 AI 가 틀릴 수 있다** — 오너 우려. 그래서 horizon 은 닫힌 값의 *참고 표시*로만 두고, 길이의 사실값은 "열린 회차 → 회수 회차" 간격으로 나중에 계산할 수 있게 회수를 정체성 그룹 relation 으로 남겼다. 오너의 타임라인(이력서식 시간 배치, 고쳐서 계획표로 쓰기) 구상은 별도 슬라이스 — Next steps.
+- **② 사건 판정 제한도 바로 진행**(오너: *"사건 판정 제한(2번)도 지금 바로 진행해줘 그리고 테스트 또 해봐… 12시간 정도… 테스트 할 수 있는 것들 테스트하고, 보강할 것들 보강해줘"*). 비교 실행 11화 수치(사건 76쌍 중 same 1)를 근거로 브리프 결정 3 추천 A(사건은 최근접 1개).
+- **커밋된 기록에서도 인물 이름을 지운다**(오너: *"커밋된 기록까지 인물 이름 다 지워줘"*, *"reflog도 지워줘"*). push 전 7커밋을 `git filter-repo --replace-text` 로 다시 쓰고(인물A·B·C, 공백 예시는 홍길동), reflog 만료 + `gc --prune=now`. 이 로그의 해시는 다시 쓴 뒤 값이다.
 
 ## Completed work
 
@@ -78,6 +80,12 @@
 - 검증: frontend `tsc -b` 통과 · vitest **45 files / 553 passed**. backend 전수 **3235 passed / 1 skipped / 4509 subtests**(문서 갱신 전 시작, 갱신 후 `test_docs_indexes.py` 재실행 20 passed).
 - 배포·로컬 스택 반영은 아직이다(v1.9.3 비교 실행 중이라 재빌드하지 않음).
 
+### 7. 사건 판정은 최근접 1개 (SoT v1.9.5)
+
+- 비교 실행(v1.9.3 이미지) 11화: 화당 평균 ~13.9분(이전 ~22.7분), 판정 157건 = 인물 34 · 사건 76(same 1) · 떡밥 40(전부 different — 표본을 읽어 보니 실제로 서로 다른 질문이라 판정은 맞다), `나`·`주인공` 이름 갈래 0.
+- `analysis/candidate_shortlist.py` `EVENT_CANDIDATE_SHORTLIST_LIMIT = 1`, 사건 focal 이면 `min(K, 1)`.
+- 테스트 `tests/test_candidate_shortlist.py`: `EventFanOutTest` 2셀 신설. K≥2 일반 계약을 보던 기존 2셀(`test_preserves_vector_neighbour_order`·`test_limit_caps_the_shortlist_and_asks_for_one_spare`)은 떡밥 후보로 옮겼다(사건은 이제 K=1 이라 그 계약을 못 본다). fixture payload 를 타입별로.
+
 ## Mutation testing
 
 체크포인트 커밋 뒤 변이 → `git checkout -- services` 복구 → `git status --short` 빈 것 확인.
@@ -104,6 +112,13 @@ v1.9.4 (체크포인트 `f6118e6` 뒤, 같은 절차):
 | 13 | 떡밥 아닌 후보의 `resolves` 허용 | `extractor.py` `_split_resolution` | **처음엔 살아남음** — 이후 "answer 없음"으로 우연히 거절됐다. 테스트를 사유까지 잠가(`assertRaisesRegex`) `test_only_open_questions_resolve` 가 잡게 했다 |
 | 14 | `answer` 없는 회수 허용 | 같은 함수 | `test_resolution_needs_an_answer` |
 
+v1.9.5 (체크포인트 뒤):
+
+| # | 변이 | 위치 | 실패한 셀 |
+|---|---|---|---|
+| 15 | 사건 상한 분기 끔(`if False`) | `candidate_shortlist.py` | `EventFanOutTest::test_an_event_gets_only_its_nearest_neighbour` |
+| 16 | 상한을 모든 타입에(`if True`) | 같은 자리 | `test_open_questions_keep_the_full_fan_out` · 옮긴 K 일반 계약 2셀 |
+
 ## Issues found
 
 - **이월은 일어나지 않는다**(원인 ②). 코드 주석과 `RunBudgetTest::test_a_fresh_budget_picks_up_the_deferred_pairs` 는 *같은 focal 을 다시 돌릴 때*만 참인 이월을 계약처럼 적었는데, runner 는 새 후보만 focal 로 돈다. 이번 슬라이스는 넘침을 줄였을 뿐 고치지 않았다 — 브리프 Follow-up 에 트리거와 함께 남겼고 HANDOFF 해당 줄을 바로잡았다.
@@ -115,6 +130,6 @@ v1.9.4 (체크포인트 `f6118e6` 뒤, 같은 절차):
 - 30화 종료 후 같은 원고로 **새 이미지(v1.9.3)에서 새 프로젝트**를 돌려 비교: 화당 판정 수가 상한에서 떨어지는지, 떡밥 그룹이 생기는지, `나`·`인물A(주인공)` 갈래가 사라지는지.
 - 그때도 run 당 판정이 상한에 붙으면 이월 큐(브리프 Follow-up)를 연다.
 - 그 비교 실행은 v1.9.3 이미지다 — v1.9.4(이름 공백·horizon·회수)는 포함되지 않는다. v1.9.4 의 회수 연결이 실제 원고에서 맞게 붙는지는 다음 코퍼스 실행에서 본다.
-- 제안 ②(사건 판정 제한)는 비교 결과로 정한다.
+- 제안 ②(사건 판정 제한)는 비교 11화 시점 수치로 결정·구현했다(§7).
 - **타임라인(오너 구상)**: 사건·떡밥을 회차 순으로 배치해 보는 화면, 고쳐서 계획표로 쓰기. 위치는 이미 source_ref → snapshot → 장·장면 순서로 유도 가능하고, 떡밥의 실제 길이는 회수 relation(열린 회차 → 답 회차)으로 계산할 수 있다. 계획용으로 쓰려면 사람이 적는 "회수 예정" 필드가 따로 필요하다 — 저장 위치·편집 권한은 오너 결정 사항이라 별도 브리프로.
 - 승인된 정본 떡밥의 회수, repair 경로의 회수 보존은 이번 범위 밖.
