@@ -106,6 +106,14 @@ class InMemoryMemoryRepository:
     def get_memory(self, memory_id: str) -> MemoryEntry | None:
         return self.memories.get(memory_id)
 
+    def list_memories_by_ids(
+        self, memory_ids: tuple[str, ...]
+    ) -> tuple[MemoryEntry, ...]:
+        return tuple(
+            self.memories[memory_id]
+            for memory_id in memory_ids if memory_id in self.memories
+        )
+
     def find_memory_by_candidate(
         self, project_id: str, source_candidate_id: str
     ) -> str | None:
@@ -634,6 +642,17 @@ class MemoryService:
 
     def get_memory(self, *, project_id: str, memory_id: str) -> MemoryEntry:
         return self._require_memory(project_id, memory_id)
+
+    def memories_by_id(
+        self, *, project_id: str, memory_ids: tuple[str, ...]
+    ) -> dict[str, MemoryEntry]:
+        """``get_memory`` 의 일괄판(v1.9.8). 없거나 다른 프로젝트의 id 는 빠진다 —
+        단건이 ``MemoryNotFound`` 를 내는 경우와 같다."""
+        return {
+            memory.id: memory
+            for memory in self._repo.list_memories_by_ids(memory_ids)
+            if memory.project_id == project_id
+        }
 
     def list_memories(self, *, project_id: str) -> tuple[MemoryEntry, ...]:
         return self._repo.list_memories_for_project(project_id)

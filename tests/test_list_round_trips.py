@@ -25,6 +25,7 @@ from services.application.app.analysis.service import (
     AnalysisService,
     InMemoryAnalysisRepository,
 )
+from services.application.app.analysis.compare import CompareAction
 from services.application.app.analysis.identity_groups import (
     CandidateIdentityGroupService,
     InMemoryCandidateIdentityGroupRepository,
@@ -199,11 +200,12 @@ class InboxRoundTripTest(unittest.TestCase):
         memory = MemoryService(self.repos["memory"])
         clock = _FixedClock()
         groups = CandidateIdentityGroupService(self.repos["groups"], clock=clock)
+        queue = ReviewQueueService(self.repos["queue"])
         app = create_app(
             service=CoreSotService(InMemoryCoreSotRepository()),
             analysis_service=analysis, memory_service=memory,
             index_sync_outbox=IndexSyncOutboxService(InMemoryIndexSyncRepository()),
-            review_queue_service=ReviewQueueService(self.repos["queue"]),
+            review_queue_service=queue,
             identity_group_service=groups,
         )
         client = _InboxClient(app)
@@ -220,6 +222,20 @@ class InboxRoundTripTest(unittest.TestCase):
             _open_group(groups, pid, *pair)
             clock.advance()
             _same_relation(groups, pid, pair[0], pair[1], f"근거 {index}")
+            # 그룹마다 열린 충돌 하나 — 정본 조회가 충돌마다 왕복하지 않아야 한다.
+            canonical = memory.promote_candidate(
+                project_id=pid, mode=PromotionMode.MANUAL,
+                candidate=_seed_candidate(
+                    analysis, project_id=pid, logical_key=f"g{index}-canon",
+                    payload={"name": f"인물{index}", "observation": "정본"},
+                ),
+            ).memory
+            queue.enqueue(
+                project_id=pid, job_id=pair[0].job_id, candidate_id=pair[0].id,
+                candidate_type=pair[0].candidate_type,
+                action=CompareAction.CONFLICT, matched_memory_id=canonical.id,
+                rationale="충돌",
+            )
             seeded.extend(pair)
         promoted = _seed_candidate(
             analysis, project_id=pid, logical_key="promoted",
@@ -263,6 +279,18 @@ class InboxRoundTripTest(unittest.TestCase):
             ).status_code,
             404,
         )
+        # 목록은 충돌 수, 단건은 충돌 상세 — 자기 정본을 싣는다(일괄 조회가
+        # 짝을 바꾸면 실패).
+        self.assertEqual(sum(item["conflict_count"] for item in listed), 2)
+        for candidate in seeded[::2]:
+            conflicts = client.get(
+                f"/projects/{pid}/analysis/review-inbox/{candidate.id}"
+            ).json()["conflicts"]
+            self.assertEqual(len(conflicts), 1)
+            self.assertEqual(
+                conflicts[0]["matched_memory"]["payload"]["name"],
+                candidate.payload["name"],
+            )
         # 단건은 목록 항목과 같은 그룹 요약을 싣는다.
         detail = client.get(
             f"/projects/{pid}/analysis/review-inbox/{seeded[1].id}"

@@ -79,6 +79,14 @@ class MongoMemoryRepository:
         doc = self._memories.find_one({"_id": memory_id})
         return _to_memory(doc) if doc else None
 
+    def list_memories_by_ids(
+        self, memory_ids: tuple[str, ...]
+    ) -> tuple[MemoryEntry, ...]:
+        if not memory_ids:
+            return ()
+        cursor = self._memories.find({"_id": {"$in": list(memory_ids)}})
+        return tuple(_to_memory(doc) for doc in cursor)
+
     def find_memory_by_candidate(
         self, project_id: str, source_candidate_id: str
     ) -> str | None:

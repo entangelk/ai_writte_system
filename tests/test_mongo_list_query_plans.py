@@ -221,6 +221,22 @@ class ProjectListQueryPlanTest(unittest.TestCase):
             "memory_entries",
             lambda: repo.list_promoted_candidate_ids(TARGET, ("t0", "t1", "t2")),
         )
+        # 내용: 물은 후보 중 승격된 것만 — 묻지 않은 승격 후보·없는 후보는 빠진다.
+        self.assertEqual(
+            repo.list_promoted_candidate_ids(TARGET, ("t0", "t2", "nope")),
+            frozenset({"t0", "t2"}),
+        )
+        self.assertEqual(
+            repo.list_promoted_candidate_ids("other-1", ("t0",)), frozenset()
+        )
+
+    def test_memories_by_ids(self) -> None:
+        repo = MongoMemoryRepository(self.client, db_name=self.db_name)
+        self._seed("memory_entries", "project_id", TARGET)
+        self._assert_scoped(
+            "memory_entries",
+            lambda: repo.list_memories_by_ids(("t0", "t1", "t2")),
+        )
 
     def test_project_members(self) -> None:
         repo = MongoCandidateIdentityGroupRepository(

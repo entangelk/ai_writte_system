@@ -529,6 +529,33 @@ class GroupMetadataTest(unittest.TestCase):
             items[a.id]["identity_group"]["identity_rationale_summary"]
         )
 
+    def test_rationale_ignores_a_visible_partner_outside_this_group(self):
+        # v1.9.8: relation 을 그룹마다가 아니라 한 번만 돌게 바꾸면서, "상대가
+        # 같은 그룹 roster 에 있다" 검사가 따로 서게 됐다. 위 셀은 상대가 검토함을
+        # 떠난 경우라 이 검사가 없어도 통과한다 — 여기서는 상대가 **검토함에는
+        # 보이지만 이 그룹 밖**(다른 그룹)이다. 더 최근의 그 근거를 싣으면 실패.
+        client, analysis, groups, clock, project_id = _build()
+        a, b, x, y = (
+            _seed_candidate(analysis, project_id=project_id, logical_key=key,
+                            payload={"name": "Ariel", "observation": key})
+            for key in ("a", "b", "x", "y")
+        )
+        _open_group(groups, project_id, a, b)
+        _open_group(groups, project_id, x, y)
+        _same_relation(groups, project_id, a, b, "inside the group")
+        clock.advance()
+        _same_relation(groups, project_id, a, x, "partner in another group")
+
+        items = _by_id(_items(client, project_id))
+
+        self.assertEqual(
+            items[a.id]["identity_group"]["identity_rationale_summary"],
+            "inside the group",
+        )
+        self.assertIsNone(
+            items[y.id]["identity_group"]["identity_rationale_summary"]
+        )
+
     def test_rationale_tie_breaks_by_the_larger_pair_id(self):
         # 하드닝 H1 — created_at 동률(BSON ms 해상도라 실운영 가능)의 방향 잠금.
         # 동률이면 큰 pair id가 이긴다(focal 고정 → 더 큰 id의 상대편 relation).

@@ -15,7 +15,7 @@ from services.application.app.analysis.review_queue import (
 )
 from services.application.app.analysis.service import AnalysisService
 from services.application.app.memory.models import MemoryEntry
-from services.application.app.memory.service import MemoryNotFound, MemoryService
+from services.application.app.memory.service import MemoryService
 
 #: identity_rationale_summary 상한. 활동 로그 "짧은 값"(`ACTIVITY_VALUE_MAX_CHARS`)·
 #: 장면 메모 목록 미리보기(`SCENE_NOTE_PREVIEW_MAX_CHARS`)와 같은 값이다 — 목록에
@@ -103,13 +103,32 @@ class ReviewInboxService:
         for entry in self._queue.list_open(project_id):
             open_by_candidate.setdefault(entry.candidate_id, []).append(entry)
         identity_groups = self._identity_summaries(project_id, candidates)
+        memories = self._matched_memories(
+            project_id,
+            (entry for entries in open_by_candidate.values() for entry in entries),
+        )
         return tuple(
             self._item(
-                project_id, candidate,
+                candidate,
                 open_by_candidate.get(candidate.id, []),
                 identity_group=identity_groups.get(candidate.id),
+                memories=memories,
             )
             for candidate in candidates
+        )
+
+    def _matched_memories(
+        self, project_id: str, entries
+    ) -> dict[str, MemoryEntry]:
+        """충돌 항목이 가리키는 정본을 한 번에 — 항목마다 읽지 않는다(v1.9.8)."""
+        memory_ids = tuple(sorted({
+            entry.matched_memory_id for entry in entries
+            if entry.matched_memory_id is not None
+        }))
+        if not memory_ids:
+            return {}
+        return self._memory.memories_by_id(
+            project_id=project_id, memory_ids=memory_ids
         )
 
     def get_item(self, *, project_id: str, candidate_id: str) -> ReviewInboxItem:
@@ -126,10 +145,11 @@ class ReviewInboxService:
             if entry.candidate_id == candidate_id
         ]
         return self._item(
-            project_id, candidate, entries,
+            candidate, entries,
             identity_group=self._identity_summaries(
                 project_id, candidates
             ).get(candidate_id),
+            memories=self._matched_memories(project_id, entries),
         )
 
     def _identity_summaries(
@@ -230,11 +250,12 @@ class ReviewInboxService:
                 )
         return summaries
 
-    def _item(self, project_id: str, candidate: AnalysisCandidate,
+    def _item(self, candidate: AnalysisCandidate,
               entries: list[ReviewQueueEntry],
-              *, identity_group: IdentityGroupSummary | None) -> ReviewInboxItem:
+              *, identity_group: IdentityGroupSummary | None,
+              memories: Mapping[str, MemoryEntry]) -> ReviewInboxItem:
         conflicts = tuple(
-            self._conflict(project_id, candidate.payload, entry)
+            self._conflict(candidate.payload, entry, memories)
             for entry in sorted(entries, key=lambda value: value.id)
         )
         return ReviewInboxItem(
@@ -242,16 +263,14 @@ class ReviewInboxService:
             identity_group=identity_group,
         )
 
-    def _conflict(self, project_id: str, candidate_payload: Mapping[str, Any],
-                  entry: ReviewQueueEntry) -> ConflictDetail:
-        memory = None
-        if entry.matched_memory_id is not None:
-            try:
-                memory = self._memory.get_memory(
-                    project_id=project_id, memory_id=entry.matched_memory_id
-                )
-            except MemoryNotFound:
-                memory = None
+    def _conflict(self, candidate_payload: Mapping[str, Any],
+                  entry: ReviewQueueEntry,
+                  memories: Mapping[str, MemoryEntry]) -> ConflictDetail:
+        # 없거나 다른 프로젝트의 정본은 memories 에 없다 — 종전 MemoryNotFound → None.
+        memory = (
+            memories.get(entry.matched_memory_id)
+            if entry.matched_memory_id is not None else None
+        )
         diff = _payload_diff(memory.payload, candidate_payload) if memory else ()
         return ConflictDetail(entry=entry, matched_memory=memory, diff=diff)
 

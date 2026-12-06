@@ -20,6 +20,11 @@ class MemoryRepository(Protocol):
 
     def get_memory(self, memory_id: str) -> MemoryEntry | None: ...
 
+    def list_memories_by_ids(
+        self, memory_ids: tuple[str, ...]
+    ) -> tuple[MemoryEntry, ...]:
+        """``get_memory`` 의 일괄판 — 없는 id 는 빠진다."""
+
     def find_memory_by_candidate(
         self, project_id: str, source_candidate_id: str
     ) -> str | None: ...
