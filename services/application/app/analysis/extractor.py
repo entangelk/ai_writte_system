@@ -212,7 +212,7 @@ Each candidate must contain exactly these fields:
 - provenance: source_observed or ai_inferred
 - confidence: number from 0.0 to 1.0
 - source_anchors: non-empty array of {"source_ref_index": 0} naming a zero-based item in the request-local catalog — identifiers, span, quote, and content_hash are derived by the server, so emit nothing else
-- payload: character_observation requires {"name": "...", "observation": "..."} and may add an optional "aspect" (e.g. "voice", "trait"); event_observation requires {"event": "..."}; open_question_observation requires {"question": "..."} and may add an optional "horizon" ("long" or "short"), and, only when this text answers an item of open_questions, "answer" (the answer) with "resolves" (that item's question_index)
+- payload: character_observation requires {"name": "...", "observation": "..."} and may add an optional "aspect" (e.g. "voice", "trait") and an optional "role" ("lead", "supporting", "minor", or "extra"); event_observation requires {"event": "..."}; open_question_observation requires {"question": "..."} and may add an optional "horizon" ("long" or "short"), and, only when this text answers an item of open_questions, "answer" (the answer) with "resolves" (that item's question_index)
 
 If known_character_names is given, name a character exactly as listed when the text refers to that character.
 

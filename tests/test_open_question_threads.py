@@ -163,7 +163,7 @@ class ResolutionParsingTest(unittest.TestCase):
 class OpenQuestionsInTheRequestTest(unittest.TestCase):
     def _request(self, open_questions):
         template = PromptTemplateService(
-            InMemoryPromptTemplateRepository()).seed_analysis_extract_v10()
+            InMemoryPromptTemplateRepository()).seed_analysis_extract_v11()
         snapshot = SnapshotText(
             project_id="project-1", snapshot_id="snapshot-1", raw_text="민아는 웃었다.",
             content_hash="hash-1", block_ids=("block-1",),
@@ -211,7 +211,7 @@ class RepairKeepsTheThreadsTest(unittest.TestCase):
                 if open_questions else _item({"question": "새 떡밥?"}))),
         ])
         templates = PromptTemplateService(InMemoryPromptTemplateRepository())
-        templates.seed_analysis_extract_v10()
+        templates.seed_analysis_extract_v11()
         adapter = VersionedPromptAnalysisExtractionAdapter(
             provider, prompt_templates=templates, source_ref_catalog=_OneRefCatalog())
         drafts = asyncio.run(adapter.extract(SnapshotText(

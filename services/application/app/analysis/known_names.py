@@ -7,6 +7,10 @@
 
 원천은 둘이다: 검토를 기다리는 인물 후보와, 사람이 승인한 정본 기억. 거절·대체된
 것은 이름을 보태지 않는다.
+
+호칭은 싣지 않는다(2026-12-07 호칭 갈래 브리프 B, 오너 결정). 1화가 이름 대신
+`주인공` 을 쓰면 그 말이 다음 회차 목록에 이름으로 실려, "이름이 목록에 있으면
+호칭을 쓰지 말라"는 규칙이 걸리지 않고 갈래가 몇 화씩 이어졌다(코퍼스 관측).
 """
 
 from __future__ import annotations
@@ -24,6 +28,13 @@ from services.application.app.memory.scope import normalize_name
 #: 프롬프트에 싣는 이름 수 상한 — 토큰 예산 보호. 장편의 조연이 늘어도 자주 나오는
 #: 이름이 앞에 서므로 잘리는 것은 한두 번 스친 이름이다.
 MAX_KNOWN_CHARACTER_NAMES = 40
+
+#: 이름이 아니라 호칭·역할인 말 — 정규화 이름(``normalize_name``)으로 비교한다.
+#: 역할 말은 인물 payload 의 ``role`` 칸(추출 프롬프트 v11)이 받는다.
+CHARACTER_LABEL_WORDS = frozenset(
+    normalize_name(word)
+    for word in ("나", "주인공", "주연", "조연", "단역", "엑스트라")
+)
 
 
 class _NeedsReviewCandidates(Protocol):
@@ -60,7 +71,10 @@ class ProjectKnownCharacterNames:
         for name in names:
             if not isinstance(name, str) or not name.strip():
                 continue
-            per_key.setdefault(normalize_name(name), Counter())[name.strip()] += 1
+            key = normalize_name(name)
+            if key in CHARACTER_LABEL_WORDS:
+                continue
+            per_key.setdefault(key, Counter())[name.strip()] += 1
         ranked = sorted(
             (
                 (-sum(forms.values()), _most_used(forms))

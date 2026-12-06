@@ -27,7 +27,9 @@ _REQUIRED_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
 _OPTIONAL_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
     # 동명이인 태그(2026-12-06 브리프 D3=A): 같은 이름의 다른 사람을 가른다.
     # 이름 키 규칙은 ``memory/scope.character_key`` 하나가 정한다.
-    AnalysisCandidateType.CHARACTER_OBSERVATION: ("aspect", "homonym_tag"),
+    # 역할(2026-12-07 호칭 갈래 브리프, 오너 결정): 주연·조연 같은 말은 이름이 아니라
+    # 이 칸에 둔다. 추출 프롬프트 v11 이 채우는 AI 참고값이다.
+    AnalysisCandidateType.CHARACTER_OBSERVATION: ("aspect", "homonym_tag", "role"),
     # 추출 프롬프트 v10(2026-12-05): 떡밥의 길이(AI 참고값)와 회수된 답. 둘 다
     # 선택이라 기존 {question} 은 그대로 유효하다(마이그레이션 없음).
     AnalysisCandidateType.OPEN_QUESTION_OBSERVATION: ("horizon", "answer"),
@@ -36,6 +38,8 @@ _OPTIONAL_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
 #: 닫힌 값만 받는 선택 필드. 자유 문자열이면 타임라인 분류가 흐려진다.
 _ENUM_FIELDS: Mapping[str, frozenset[str]] = {
     "horizon": frozenset({"long", "short"}),
+    # 주연 · 조연 · 단역 · 엑스트라
+    "role": frozenset({"lead", "supporting", "minor", "extra"}),
 }
 
 

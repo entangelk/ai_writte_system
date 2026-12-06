@@ -12,9 +12,19 @@ describe("payloadValueText", () => {
     expect(payloadValueText("horizon", "medium")).toBe("medium");
   });
 
+  it("translates the closed role values", () => {
+    expect(payloadValueText("role", "lead")).toBe("주연");
+    expect(payloadValueText("role", "supporting")).toBe("조연");
+    expect(payloadValueText("role", "minor")).toBe("단역");
+    expect(payloadValueText("role", "extra")).toBe("엑스트라");
+    expect(payloadValueText("role", "cameo")).toBe("cameo");
+    expect(memoryFieldLabel("role")).toBe("역할");
+  });
+
   it("never translates the same word in another field", () => {
     // over-strict guard: "long" in free text stays as written.
     expect(payloadValueText("answer", "long")).toBe("long");
+    expect(payloadValueText("observation", "lead")).toBe("lead");
   });
 
   it("serialises non-string values", () => {

@@ -17,6 +17,7 @@ export const MEMORY_FIELD_LABELS: Record<string, string> = {
   observation: "관찰",
   aspect: "측면",
   homonym_tag: "동명이인 태그",
+  role: "역할",
   event: "사건",
   question: "질문",
   horizon: "떡밥 길이",
@@ -29,11 +30,20 @@ export const HORIZON_LABELS: Record<string, string> = {
   short: "단기 긴장",
 };
 
-/** payload 값의 표시 문구. 닫힌 값(horizon)만 번역하고 나머지는 그대로 보인다.
+/** 인물 역할(추출 프롬프트 v11) — AI 참고값. */
+export const ROLE_LABELS: Record<string, string> = {
+  lead: "주연",
+  supporting: "조연",
+  minor: "단역",
+  extra: "엑스트라",
+};
+
+/** payload 값의 표시 문구. 닫힌 값(horizon·role)만 번역하고 나머지는 그대로 보인다.
  *  편집 폼의 초기값은 이것이 아니라 원래 값이어야 한다(서버가 닫힌 값을 검증). */
 export function payloadValueText(field: string, value: unknown): string {
   if (typeof value !== "string") return JSON.stringify(value);
   if (field === "horizon") return HORIZON_LABELS[value] ?? value;
+  if (field === "role") return ROLE_LABELS[value] ?? value;
   return value;
 }
 

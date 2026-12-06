@@ -854,6 +854,7 @@ def _default_prompt_template_service() -> PromptTemplateService:
         service.seed_analysis_extract_v8()
         service.seed_analysis_extract_v9()
         service.seed_analysis_extract_v10()
+        service.seed_analysis_extract_v11()
         return service
 
     from services.application.app.analysis.prompt_template_mongo_repository import (
@@ -876,6 +877,7 @@ def _default_prompt_template_service() -> PromptTemplateService:
     service.seed_analysis_extract_v8()
     service.seed_analysis_extract_v9()
     service.seed_analysis_extract_v10()
+    service.seed_analysis_extract_v11()
     return service
 
 
