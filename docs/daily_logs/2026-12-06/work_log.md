@@ -167,6 +167,8 @@
 - **화면** — 검토함 인물 후보마다 "동명이인 태그" 버튼·입력. 라벨 3곳(검토함·작업 공간 패널·작품 기억)에 "동명이인 태그".
 - **테스트 이관** — 판정 의미(재사용·예산·대표·모순·병합·감사 행)를 잠그던 셀들은 인물 후보를 도구로 썼다. 같은 텍스트끼리 고르는 테스트용 retriever(`_SameTextRetriever`)를 붙인 사건 후보로 옮겼다. 단언은 그대로다. 인물 셀은 새 규칙을 잠그는 셀로 바꿨다(`SameNameCharacterTest` 5 · runner 2).
 - **신규 셀**: `test_homonym_tag.py` 6(요청 경로) · 스키마 2 · 추출기 1 · 이름 키 1 · vitest 1. 계약 가드 두 곳을 올렸다(분석 오류 선언 27→28, project tier 84→85 / 전체 116).
+- **활동 로그 범위 32→33**: `candidate_homonym_tagged` 를 기록 대상에 넣었다. 범위 확대는 오너 결정 축이다(`test_activity_actions`). 같은 모양의 그룹 이름 교정(v1.8.78)이 기록되는 선례를 따랐다. 오너에게 보고한다.
+- **기준선**: backend 3300 passed / 1 skipped / 5229 subtests · vitest 560. 첫 전수는 활동 카탈로그 가드 2건이 빨갰다(범위 수·UI 라벨). 고친 뒤 다시 돌린 값이다.
 - `frontend/src/api/schema.d.ts` 재생성에 v1.9.9 의 `GET …/review-inbox/summary` 가 함께 들어갔다. 그 슬라이스가 재생성을 빠뜨렸었다.
 
 ## Mutation testing
