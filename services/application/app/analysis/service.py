@@ -800,9 +800,7 @@ class AnalysisService:
                 changed["homonym_tag"] = tag
             return changed
 
-        original = self._require_candidate(project_id, candidate_id)
-        if original.candidate_type is not AnalysisCandidateType.CHARACTER_OBSERVATION:
-            raise InvalidAnalysisCandidate("only character observations carry a homonym tag")
+        # 인물 외 타입은 payload 검증이 모르는 필드로 거절한다(400).
         return self._mint_pending_successor(
             project_id=project_id, candidate_id=candidate_id,
             logical_key=f"homonym-tag:{candidate_id}", change=change,

@@ -909,24 +909,23 @@ class SameNameCharacterTest(IdentityJudgingTestBase):
         self.assertIsNone(untagged.group_id)
 
     def test_legacy_different_relation_no_longer_splits_or_contradicts(self) -> None:
-        self._store(self._person("cand-a", "Ariel"), self._person("cand-b", "Ariel"),
-                    self._person("cand-c", "Ariel"))
+        # 둘뿐이다 — 셋째가 있으면 그것을 거쳐 묶여 이 셀이 공허해진다(변이 #68).
+        self._store(self._person("cand-a", "Ariel"), self._person("cand-b", "Ariel"))
         self.groups.record_relation(
             project_id="p1", candidate_type=CHARACTER,
             left_candidate_id="cand-a", right_candidate_id="cand-b",
             verdict=IdentityRelationVerdict.DIFFERENT,
             rationale="이 규칙 이전 판정", source="identity_judge", group_id=None)
-        service = self._service()
 
-        self._judge_candidate(service, candidate_id="cand-a")
-        self._judge_candidate(service, candidate_id="cand-c")
+        result = self._judge_candidate(self._service(), candidate_id="cand-a")
 
         (group,) = self.groups.list_groups("p1")
         self.assertEqual(group.status, IdentityGroupStatus.OPEN)
         self.assertEqual(
             sorted(m.candidate_id for m in self.groups.list_members("p1", group.group_id)),
-            ["cand-a", "cand-b", "cand-c"],
+            ["cand-a", "cand-b"],
         )
+        self.assertEqual(result.reused_pair_ids, (_pair("cand-a", "cand-b"),))
 
     def test_one_new_relation_per_group(self) -> None:
         ids = ("cand-a", "cand-b", "cand-c", "cand-d")
