@@ -1,8 +1,8 @@
 # 검토함 페이지 나누기 — 결정 브리프
 
-**상태**: Proposed — 오너 결정 대기(2026-12-06).
+**상태**: Resolved — A 채택, 구현 v1.9.9. B는 설계만([`review-inbox-storage-paging-design.md`](review-inbox-storage-paging-design.md)). 오너 2026-12-06: *"A로 가고, 흠... B도 금방 차지 않을까? 작업은 A만 B는 설계부터 해보자구"*.
 **계기**: 2026-12-06 내부 API 속도 점검(SoT v1.9.8). 실연재 웹소설 코퍼스 30화 프로젝트를 복제해 600화 규모(검토함 후보 4,100개·작품 기억 2,000개·다른 프로젝트 10개)로 만든 DB에서 쟀다. 작품은 기록하지 않는다.
-**정본 SoT**: `docs/system-contract-sot.md` v1.9.8(N+1·인덱스 수정). 이 브리프는 그다음 단계다.
+**정본 SoT**: `docs/system-contract-sot.md` v1.9.8(N+1·인덱스 수정) · v1.9.9(A 구현).
 
 ## 결정이 필요한 것
 
