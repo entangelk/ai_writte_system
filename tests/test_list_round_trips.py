@@ -209,6 +209,7 @@ class InboxRoundTripTest(unittest.TestCase):
             identity_group_service=groups,
         )
         client = _InboxClient(app)
+        self._services = (analysis, memory, queue)
         pid = client.post("/projects", json={"name": "Novel"}).json()["id"]
         seeded = []
         for index in range(groups_count):
@@ -298,6 +299,48 @@ class InboxRoundTripTest(unittest.TestCase):
         listed_item = next(i for i in listed if i["candidate_id"] == seeded[1].id)
         self.assertIsNotNone(listed_item["identity_group"])
         self.assertEqual(detail["identity_group"], listed_item["identity_group"])
+
+    def test_detail_pairs_each_conflict_with_its_own_canonical(self) -> None:
+        client, pid, seeded, _promoted = self._inbox(1)
+        analysis, memory, queue = self._services
+        target = seeded[1]
+        canonicals = {}
+        for name in ("첫째", "둘째"):
+            canonicals[name] = memory.promote_candidate(
+                project_id=pid, mode=PromotionMode.MANUAL,
+                candidate=_seed_candidate(
+                    analysis, project_id=pid, logical_key=f"canon-{name}",
+                    payload={"name": name, "observation": "정본"},
+                ),
+            ).memory
+            # 항목 id 는 (job, 후보, action) 에서 나온다 — 재분석 job 마다 하나씩.
+            queue.enqueue(
+                project_id=pid, job_id=f"rerun-{name}", candidate_id=target.id,
+                candidate_type=target.candidate_type,
+                action=CompareAction.CONFLICT,
+                matched_memory_id=canonicals[name].id, rationale=name,
+            )
+        # 다른 프로젝트의 정본을 가리키는 충돌 — 단건 get_memory 처럼 None.
+        other = client.post("/projects", json={"name": "Other"}).json()["id"]
+        foreign = memory.promote_candidate(
+            project_id=other, mode=PromotionMode.MANUAL,
+            candidate=_seed_candidate(
+                analysis, project_id=other, logical_key="foreign",
+                payload={"name": "남의 정본", "observation": "x"},
+            ),
+        ).memory
+        queue.enqueue(
+            project_id=pid, job_id="rerun-foreign", candidate_id=target.id,
+            candidate_type=target.candidate_type, action=CompareAction.CONFLICT,
+            matched_memory_id=foreign.id, rationale="남의 것",
+        )
+        conflicts = client.get(
+            f"/projects/{pid}/analysis/review-inbox/{target.id}"
+        ).json()["conflicts"]
+        by_rationale = {c["rationale"]: c["matched_memory"] for c in conflicts}
+        self.assertEqual(by_rationale["첫째"]["id"], canonicals["첫째"].id)
+        self.assertEqual(by_rationale["둘째"]["id"], canonicals["둘째"].id)
+        self.assertIsNone(by_rationale["남의 것"])
 
 
 if __name__ == "__main__":
