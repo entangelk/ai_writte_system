@@ -58,6 +58,7 @@ TARGET_DOCS = 3
 FOREIGN_DOCS = 40
 _UNIQUE_FIELDS = (
     "idempotency_key", "task_id", "logical_key", "source_candidate_id", "candidate_id",
+    "left_candidate_id", "right_candidate_id",
 )
 
 
@@ -132,7 +133,8 @@ class ProjectListQueryPlanTest(unittest.TestCase):
         self.db[collection].insert_many(docs)
 
     def _assert_scoped(
-        self, collection: str, call, *, allow_project_sort: bool = False
+        self, collection: str, call, *, allow_project_sort: bool = False,
+        expected: int = TARGET_DOCS,
     ) -> None:
         self.recorder.finds.clear()
         try:
@@ -142,14 +144,15 @@ class ProjectListQueryPlanTest(unittest.TestCase):
         finds = [f for f in self.recorder.finds if f["find"] == collection]
         self.assertEqual(len(finds), 1, finds)
         command = {"find": collection, "filter": finds[0].get("filter", {})}
-        if finds[0].get("sort"):
-            command["sort"] = finds[0]["sort"]
+        for option in ("sort", "projection"):
+            if finds[0].get(option):
+                command[option] = finds[0][option]
         explain = self.db.command(
             {"explain": command, "verbosity": "executionStats"}
         )
         stats = explain["executionStats"]
         stages = _stages(explain["queryPlanner"]["winningPlan"])
-        self.assertEqual(stats["nReturned"], TARGET_DOCS, command)
+        self.assertEqual(stats["nReturned"], expected, command)
         # 인덱스만 읽고 끝나는(covered) 질의는 문서를 0건 읽는다 — "넘지 않는다".
         self.assertLessEqual(
             stats["totalDocsExamined"], stats["nReturned"],
@@ -266,6 +269,88 @@ class ProjectListQueryPlanTest(unittest.TestCase):
         self._seed("review_queue", "project_id", TARGET, status="open")
         self._assert_scoped(
             "review_queue", lambda: repo.list_open_for_project(TARGET)
+        )
+
+    # --- v1.9.10 검토함 창 스캔 ------------------------------------------
+    # 아래 셀은 프로젝트 문서 3건 중 일부만 묻는다. 맞는 인덱스가 없으면 같은
+    # 프로젝트의 나머지 키까지 읽어 "키 판독 ≤ 반환 + 1" 에서 실패한다 —
+    # 다른 프로젝트 문서만 피하는 것으로는 부족하다(창 스캔은 프로젝트 크기와
+    # 무관해야 한다).
+
+    def test_window_of_needs_review_candidates(self) -> None:
+        repo = MongoAnalysisRepository(
+            self.client, db_name=self.db_name, use_transactions=False
+        )
+        self._seed("analysis_candidates", "project_id", TARGET,
+                   status="needs_review")
+        self._assert_scoped(
+            "analysis_candidates",
+            lambda: repo.list_needs_review_after(TARGET, "t0", 10), expected=2,
+        )
+        # 개수용 id 는 인덱스만 읽는다(covered — 문서 판독 0).
+        self._assert_scoped(
+            "analysis_candidates",
+            lambda: repo.list_needs_review_candidate_ids(TARGET),
+        )
+        self._assert_scoped(
+            "analysis_candidates",
+            lambda: repo.list_candidates_by_ids(TARGET, ("t1",)), expected=1,
+        )
+        self.assertEqual(
+            repo.list_needs_review_candidate_ids(TARGET), ("t0", "t1", "t2")
+        )
+
+    def test_members_by_candidate_and_by_group(self) -> None:
+        repo = MongoCandidateIdentityGroupRepository(
+            self.client, db_name=self.db_name
+        )
+        self._seed("candidate_identity_group_members", "project_id", TARGET,
+                   candidate_type="character_observation", group_id="g")
+        self.db["candidate_identity_group_members"].update_one(
+            {"_id": "t1"}, {"$set": {"group_id": "g1"}}
+        )
+        self._assert_scoped(
+            "candidate_identity_group_members",
+            lambda: repo.list_members_for_candidates(TARGET, ("t2",)),
+            expected=1,
+        )
+        self._assert_scoped(
+            "candidate_identity_group_members",
+            lambda: repo.list_members_for_groups(TARGET, ("g1",)), expected=1,
+        )
+
+    def test_groups_by_ids(self) -> None:
+        repo = MongoCandidateIdentityGroupRepository(
+            self.client, db_name=self.db_name
+        )
+        self._seed("candidate_identity_groups", "project_id", TARGET,
+                   candidate_type="character_observation", status="open")
+        self._assert_scoped(
+            "candidate_identity_groups",
+            lambda: repo.list_groups_by_ids(TARGET, ("t1",)), expected=1,
+        )
+
+    def test_relations_touching(self) -> None:
+        repo = MongoCandidateIdentityGroupRepository(
+            self.client, db_name=self.db_name
+        )
+        self._seed("candidate_identity_relations", "project_id", TARGET,
+                   candidate_type="character_observation", verdict="same")
+        # 한 후보가 왼쪽 끝인 relation 하나, 오른쪽 끝인 relation 하나.
+        relations = self.db["candidate_identity_relations"]
+        relations.update_one({"_id": "t0"}, {"$set": {"left_candidate_id": "x"}})
+        relations.update_one({"_id": "t1"}, {"$set": {"right_candidate_id": "x"}})
+        self._assert_scoped(
+            "candidate_identity_relations",
+            lambda: repo.list_relations_touching(TARGET, ("x",)), expected=2,
+        )
+
+    def test_open_review_queue_for_candidates(self) -> None:
+        repo = MongoReviewQueueRepository(self.client, db_name=self.db_name)
+        self._seed("review_queue", "project_id", TARGET, status="open")
+        self._assert_scoped(
+            "review_queue",
+            lambda: repo.list_open_for_candidates(TARGET, ("t1",)), expected=1,
         )
 
     def test_project_memory(self) -> None:

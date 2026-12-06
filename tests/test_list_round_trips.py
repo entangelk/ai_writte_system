@@ -49,9 +49,9 @@ from services.application.app.memory.service import (
     MemoryService,
 )
 from tests.auth_support import authenticate
+from tests.test_review_inbox_window_scan import _Clock
 from tests.test_review_inbox_identity_groups import (
     TestClient as _InboxClient,
-    _FixedClock,
     _open_group,
     _same_relation,
     _seed_candidate,
@@ -198,7 +198,7 @@ class InboxRoundTripTest(unittest.TestCase):
         }
         analysis = AnalysisService(self.repos["analysis"])
         memory = MemoryService(self.repos["memory"])
-        clock = _FixedClock()
+        clock = _Clock()  # 분 단위 전진 — 그룹 수에 상한이 없다.
         groups = CandidateIdentityGroupService(self.repos["groups"], clock=clock)
         queue = ReviewQueueService(self.repos["queue"])
         app = create_app(
@@ -247,14 +247,15 @@ class InboxRoundTripTest(unittest.TestCase):
         )
         return client, pid, seeded, promoted
 
-    def _calls(self, groups_count: int, detail: bool) -> Counter[str]:
+    def _calls(self, groups_count: int, detail: bool,
+               params: dict | None = None) -> Counter[str]:
         client, pid, seeded, _promoted = self._inbox(groups_count)
         for repo in self.repos.values():
             repo.calls.clear()
         path = f"/projects/{pid}/analysis/review-inbox"
         if detail:
             path += f"/{seeded[0].id}"
-        response = client.get(path)
+        response = client.get(path, params=params)
         self.assertEqual(response.status_code, 200, response.text)
         total: Counter[str] = Counter()
         for name, repo in self.repos.items():
@@ -263,6 +264,24 @@ class InboxRoundTripTest(unittest.TestCase):
 
     def test_inbox_list_round_trips_do_not_grow_with_items(self) -> None:
         self.assertEqual(self._calls(2, detail=False), self._calls(5, detail=False))
+
+    def test_inbox_page_round_trips_do_not_grow_with_the_inbox(self) -> None:
+        # v1.9.10 창 스캔: 한 페이지(1항목)의 왕복은 검토함 전체 크기와
+        # 무관하고(over-strict 축 — 창이 커지면 실패), 프로젝트 전체를 읽는
+        # 메서드를 부르지 않는다(under-strict 축 — 전체 계산 v1.9.9 로 되돌리면
+        # 왕복 수는 같아도 여기서 실패한다).
+        small = self._calls(6, detail=False, params={"limit": 1})
+        self.assertEqual(
+            small, self._calls(30, detail=False, params={"limit": 1})
+        )
+        for detail in (False, True):
+            calls = self._calls(30, detail=detail, params={"limit": 1})
+            for whole_project in (
+                "analysis.list_needs_review_candidates",
+                "groups.list_project_members", "groups.list_relations",
+                "groups.list_groups", "queue.list_open_for_project",
+            ):
+                self.assertNotIn(whole_project, calls, (detail, whole_project))
 
     def test_inbox_detail_round_trips_do_not_grow_with_items(self) -> None:
         self.assertEqual(self._calls(2, detail=True), self._calls(5, detail=True))
