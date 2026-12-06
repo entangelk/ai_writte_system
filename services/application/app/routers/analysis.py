@@ -904,7 +904,6 @@ def register_analysis(
                 for item in page.items
             ],
             "next_cursor": page.next_cursor,
-            "total_entries": page.total_entries,
             "gate_findings": [
                 _gate_finding_payload(finding)
                 for finding in gate_findings.list_open(project_id)

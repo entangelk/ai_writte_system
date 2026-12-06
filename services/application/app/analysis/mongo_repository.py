@@ -266,6 +266,38 @@ class MongoAnalysisRepository:
         ).sort("_id", ASCENDING)
         return tuple(_to_candidate(doc) for doc in cursor)
 
+    def list_needs_review_after(
+        self, project_id: str, after: str | None, limit: int
+    ) -> tuple[AnalysisCandidate, ...]:
+        query: dict[str, Any] = {
+            "project_id": project_id,
+            "status": str(AnalysisCandidateStatus.NEEDS_REVIEW),
+        }
+        if after is not None:
+            query["_id"] = {"$gt": after}
+        # analysis_candidates_by_status(project_id, status, _id) 로 범위 스캔.
+        cursor = self._candidates.find(query).sort("_id", ASCENDING).limit(limit)
+        return tuple(_to_candidate(doc) for doc in cursor)
+
+    def list_needs_review_candidate_ids(self, project_id: str) -> tuple[str, ...]:
+        # 인덱스만 읽는(covered) 질의 — 본문(payload)을 읽지 않는다.
+        cursor = self._candidates.find(
+            {"project_id": project_id,
+             "status": str(AnalysisCandidateStatus.NEEDS_REVIEW)},
+            {"_id": 1},
+        ).sort("_id", ASCENDING)
+        return tuple(doc["_id"] for doc in cursor)
+
+    def list_candidates_by_ids(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[AnalysisCandidate, ...]:
+        if not candidate_ids:
+            return ()
+        cursor = self._candidates.find(
+            {"_id": {"$in": list(candidate_ids)}, "project_id": project_id}
+        )
+        return tuple(_to_candidate(doc) for doc in cursor)
+
     def purge_project(self, project_id: str) -> None:
         # D8-6b: project 의 analysis 그래프(jobs·tasks·candidates) 전부 파기(직접 project_id 스코프).
         self._jobs.delete_many({"project_id": project_id})

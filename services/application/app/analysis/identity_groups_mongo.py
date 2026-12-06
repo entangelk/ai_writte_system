@@ -83,6 +83,29 @@ class MongoCandidateIdentityGroupRepository:
                  ("candidate_type", ASCENDING)],
                 name="candidate_identity_groups_by_project",
             )
+            # v1.9.10 검토함 창 스캔: 후보 → 멤버, 그룹 → 멤버, 후보 → relation
+            # (양 끝). unique 들은 candidate_type 이 둘째라 이 질의(타입 무관)를
+            # 못 받는다. candidate_type 은 계획 문장대로 꼬리에 둔다.
+            self._members.create_index(
+                [("project_id", ASCENDING), ("candidate_id", ASCENDING),
+                 ("candidate_type", ASCENDING)],
+                name="candidate_identity_group_members_by_candidate",
+            )
+            self._members.create_index(
+                [("project_id", ASCENDING), ("group_id", ASCENDING),
+                 ("candidate_type", ASCENDING)],
+                name="candidate_identity_group_members_by_group",
+            )
+            self._relations.create_index(
+                [("project_id", ASCENDING), ("left_candidate_id", ASCENDING),
+                 ("candidate_type", ASCENDING)],
+                name="candidate_identity_relations_by_left",
+            )
+            self._relations.create_index(
+                [("project_id", ASCENDING), ("right_candidate_id", ASCENDING),
+                 ("candidate_type", ASCENDING)],
+                name="candidate_identity_relations_by_right",
+            )
             self._members.create_index(
                 [
                     ("project_id", ASCENDING),
@@ -166,6 +189,40 @@ class MongoCandidateIdentityGroupRepository:
             [("added_at", ASCENDING), ("candidate_id", ASCENDING)]
         )
         return tuple(_to_member(doc) for doc in cursor)
+
+    def list_members_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        cursor = self._members.find(
+            {"project_id": project_id, "candidate_id": {"$in": list(candidate_ids)}}
+        )
+        return tuple(_to_member(doc) for doc in cursor)
+
+    def list_members_for_groups(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        cursor = self._members.find(
+            {"project_id": project_id, "group_id": {"$in": list(group_ids)}}
+        )
+        return tuple(_to_member(doc) for doc in cursor)
+
+    def list_groups_by_ids(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroup, ...]:
+        cursor = self._groups.find(
+            {"_id": {"$in": list(group_ids)}, "project_id": project_id}
+        )
+        return tuple(_to_group(doc) for doc in cursor)
+
+    def list_relations_touching(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityRelation, ...]:
+        ids = list(candidate_ids)
+        cursor = self._relations.find({"$or": [
+            {"project_id": project_id, "left_candidate_id": {"$in": ids}},
+            {"project_id": project_id, "right_candidate_id": {"$in": ids}},
+        ]})
+        return tuple(_to_relation(doc) for doc in cursor)
 
     def upsert_relation(self, relation: CandidateIdentityRelation) -> None:
         self._relations.replace_one(

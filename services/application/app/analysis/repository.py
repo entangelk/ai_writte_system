@@ -77,6 +77,19 @@ class AnalysisRepository(Protocol):
         self, project_id: str
     ) -> tuple[AnalysisCandidate, ...]: ...
 
+    def list_needs_review_after(
+        self, project_id: str, after: str | None, limit: int
+    ) -> tuple[AnalysisCandidate, ...]:
+        """id 가 ``after`` 보다 큰 needs_review 후보를 id 순으로 ``limit`` 개."""
+
+    def list_needs_review_candidate_ids(self, project_id: str) -> tuple[str, ...]:
+        """needs_review 후보 id 만 — 개수용(문서 본문을 읽지 않는다)."""
+
+    def list_candidates_by_ids(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[AnalysisCandidate, ...]:
+        """id 로 후보 여럿 — 없거나 다른 프로젝트 id 는 빠진다."""
+
     # 분석 실행 요청(2026-12-04 브리프 D2=A) — 분석 그래프의 일부라 같은
     # 저장소가 갖고 ``purge_project`` 가 함께 지운다.
     def enqueue_run(self, request: AnalysisRunRequest) -> AnalysisRunRequest:

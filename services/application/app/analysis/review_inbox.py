@@ -8,7 +8,7 @@ from services.application.app.analysis.identity_groups import (
     IdentityGroupStatus, IdentityRelationVerdict,
 )
 from services.application.app.analysis.models import (
-    AnalysisCandidate, AnalysisCandidateType,
+    AnalysisCandidate, AnalysisCandidateStatus, AnalysisCandidateType,
 )
 from services.application.app.analysis.review_queue import (
     ReviewQueueEntry, ReviewQueueService,
@@ -77,9 +77,9 @@ class ReviewInboxItem:
 class ReviewInboxPage:
     items: tuple[ReviewInboxItem, ...]
     #: 다음 페이지를 이어 받을 커서(마지막 항목의 키). 마지막 페이지면 None.
+    #: 전체 항목 수는 싣지 않는다 — 창 스캔(v1.9.10)은 전체를 계산하지 않는다.
+    #: 개수는 ``…/review-inbox/summary`` 의 후보 수다.
     next_cursor: str | None
-    #: 커서와 무관한 전체 항목 수(그룹 하나 = 1).
-    total_entries: int
 
 
 class ReviewInboxNotFound(LookupError):
@@ -112,9 +112,141 @@ class ReviewInboxService:
         )
 
     def list_items(self, *, project_id: str) -> tuple[ReviewInboxItem, ...]:
-        return self.list_page(project_id=project_id, limit=None).items
+        return self._list_page_full(project_id=project_id, limit=None).items
 
     def list_page(
+        self, *, project_id: str, limit: int, after: str | None = None,
+    ) -> "ReviewInboxPage":
+        """검토함 한 페이지를 **창 스캔**으로 만든다(v1.9.10, 설계 B1).
+
+        결과는 :meth:`_list_page_full` (v1.9.9 A, 전체 계산)과 같다 — 대조
+        테스트가 잠근다. 다른 점은 읽는 양뿐이다: 커서 뒤 needs_review 후보를
+        ``_id`` 순으로 조금씩 읽고, 그 후보들이 속한 그룹(과 그 그룹 멤버가
+        속한 그룹)만 계산한다. 비용은 페이지와 그 페이지에 든 그룹 크기에
+        비례하고, 프로젝트 크기와는 무관하다."""
+        graph = _InboxGraph(self._analysis, self._memory, self._identity,
+                            project_id)
+        want = limit + 1  # 하나 더 찾으면 다음 페이지가 있다.
+        entries: list[tuple[str, str | None]] = []
+        scan_after, batch_size = after, max(limit * 2, 8)
+        while len(entries) < want:
+            batch = self._analysis.list_needs_review_after(
+                project_id=project_id, after=scan_after, limit=batch_size,
+            )
+            if not batch:
+                break
+            scan_after = batch[-1].id
+            visible = graph.load_batch(batch)
+            graph.resolve(visible)
+            for candidate_id in visible:
+                group_id = graph.assignment(candidate_id)
+                if group_id is None:
+                    entries.append((candidate_id, None))
+                elif graph.entry_key(group_id) == candidate_id:
+                    # 그룹은 첫 멤버 자리에서 한 번만 — 키가 더 작으면 이미
+                    # 앞(이 페이지 또는 앞 페이지)에서 낸 항목이다.
+                    entries.append((candidate_id, group_id))
+                if len(entries) == want:
+                    break
+            if len(batch) < batch_size:
+                break
+            batch_size *= 2  # 창이 비는 경우(이미 낸 그룹의 뒤 멤버) 상한.
+        next_cursor = None
+        if len(entries) > limit:
+            entries = entries[:limit]
+            next_cursor = entries[-1][0]
+        page_ids: list[str] = []
+        page_groups: list[str] = []
+        for key, group_id in entries:
+            if group_id is None:
+                page_ids.append(key)
+            else:
+                page_groups.append(group_id)
+                page_ids.extend(graph.assigned_members(group_id))
+        summaries = self._group_summaries(graph, page_groups)
+        return ReviewInboxPage(
+            items=self._items(project_id, graph, sorted(page_ids), summaries),
+            next_cursor=next_cursor,
+        )
+
+    def _items(
+        self, project_id: str, graph: "_InboxGraph", candidate_ids: list[str],
+        summaries: Mapping[str, IdentityGroupSummary],
+    ) -> tuple[ReviewInboxItem, ...]:
+        open_by_candidate: dict[str, list[ReviewQueueEntry]] = {}
+        for entry in self._queue.list_open_for_candidates(
+            project_id, tuple(candidate_ids)
+        ):
+            open_by_candidate.setdefault(entry.candidate_id, []).append(entry)
+        memories = self._matched_memories(
+            project_id,
+            (entry for opened in open_by_candidate.values() for entry in opened),
+        )
+        return tuple(
+            self._item(
+                graph.candidate(candidate_id),
+                open_by_candidate.get(candidate_id, []),
+                identity_group=summaries.get(candidate_id),
+                memories=memories,
+            )
+            for candidate_id in candidate_ids
+        )
+
+    def _group_summaries(
+        self, graph: "_InboxGraph", group_ids: list[str]
+    ) -> dict[str, IdentityGroupSummary]:
+        """페이지에 든 그룹 멤버의 요약(후보 id → 요약). 근거 규칙은 :meth:`_identity_summaries`
+        와 같다 — 같은 타입 SAME, 두 끝(조상 사슬 포함)이 모두 그 그룹의 현재
+        roster, 가장 늦은 것."""
+        if not group_ids:
+            return {}
+        rosters = {group_id: graph.roster(group_id) for group_id in group_ids}
+        ancestor_to_visible = graph.ancestors(
+            sorted({cid for roster in rosters.values() for cid in roster})
+        )
+        relations = self._identity.relations_touching(
+            graph.project_id, tuple(sorted(ancestor_to_visible))
+        )
+        summaries: dict[str, IdentityGroupSummary] = {}
+        for group_id in group_ids:
+            group, roster = graph.group(group_id), rosters[group_id]
+            latest: dict[str, CandidateIdentityRelation] = {}
+            for relation in relations:
+                if relation.verdict is not IdentityRelationVerdict.SAME:
+                    continue
+                if relation.candidate_type is not group.candidate_type:
+                    continue
+                left = ancestor_to_visible.get(relation.left_candidate_id)
+                right = ancestor_to_visible.get(relation.right_candidate_id)
+                if left is None or right is None or left == right:
+                    continue
+                if left not in roster or right not in roster:
+                    continue
+                order = (relation.created_at, relation.left_candidate_id,
+                         relation.right_candidate_id)
+                for candidate_id in (left, right):
+                    current = latest.get(candidate_id)
+                    if current is None or order > (
+                        current.created_at, current.left_candidate_id,
+                        current.right_candidate_id,
+                    ):
+                        latest[candidate_id] = relation
+            # 근거는 후보마다 다르다(그 후보가 끝인 최신 SAME) — 후보 키.
+            for candidate_id in graph.assigned_members(group_id):
+                rationale = latest.get(candidate_id)
+                summaries[candidate_id] = IdentityGroupSummary(
+                    group_id=group_id,
+                    status=group.status,
+                    revision=group.revision,
+                    member_ids=roster,
+                    rationale_summary=(
+                        rationale.rationale[:IDENTITY_RATIONALE_SUMMARY_MAX_CHARS]
+                        if rationale is not None else None
+                    ),
+                )
+        return summaries
+
+    def _list_page_full(
         self, *, project_id: str, limit: int | None,
         after: str | None = None,
     ) -> "ReviewInboxPage":
@@ -147,7 +279,6 @@ class ReviewInboxService:
                 entries.append((candidate.id, members))
             else:
                 members.append(candidate)
-        total_entries = len(entries)
         if after is not None:
             entries = [entry for entry in entries if entry[0] > after]
         next_cursor = None
@@ -174,13 +305,16 @@ class ReviewInboxService:
             )
             for candidate in candidates if candidate.id in page_ids
         )
-        return ReviewInboxPage(
-            items=items, next_cursor=next_cursor, total_entries=total_entries,
-        )
+        return ReviewInboxPage(items=items, next_cursor=next_cursor)
 
     def count(self, *, project_id: str) -> int:
-        """검토 대기 후보 수 — 개요 화면용(목록 전체를 내려받지 않게)."""
-        return len(self._visible_candidates(project_id))
+        """검토 대기 후보 수 — 개요 화면용. 후보 문서는 읽지 않는다: id 만
+        (인덱스 covered)과 그중 승격된 id(v1.9.10)."""
+        candidate_ids = self._analysis.needs_review_candidate_ids(
+            project_id=project_id
+        )
+        promoted = self._memory.promoted_candidate_ids(project_id, candidate_ids)
+        return sum(1 for cid in candidate_ids if cid not in promoted)
 
     def _matched_memories(
         self, project_id: str, entries
@@ -197,25 +331,17 @@ class ReviewInboxService:
         )
 
     def get_item(self, *, project_id: str, candidate_id: str) -> ReviewInboxItem:
-        # 목록과 같은 population·그룹 요약을 쓰되, 충돌 상세(정본 조회)는 이
-        # 후보 것만 만든다 — 종전에는 목록 전체를 만든 뒤 하나를 골랐다.
-        candidates = self._visible_candidates(project_id)
-        candidate = next(
-            (value for value in candidates if value.id == candidate_id), None
-        )
-        if candidate is None:
+        # 목록과 같은 그래프 규칙으로 이 후보와 그 그룹만 계산한다(v1.9.10).
+        graph = _InboxGraph(self._analysis, self._memory, self._identity,
+                            project_id)
+        if not graph.ensure_visible((candidate_id,)):
             raise ReviewInboxNotFound("review inbox candidate not found")
-        entries = [
-            entry for entry in self._queue.list_open(project_id)
-            if entry.candidate_id == candidate_id
-        ]
-        return self._item(
-            candidate, entries,
-            identity_group=self._identity_summaries(
-                project_id, candidates
-            ).get(candidate_id),
-            memories=self._matched_memories(project_id, entries),
+        graph.resolve([candidate_id])
+        group_id = graph.assignment(candidate_id)
+        summaries = self._group_summaries(
+            graph, [group_id] if group_id is not None else []
         )
+        return self._items(project_id, graph, [candidate_id], summaries)[0]
 
     def _identity_summaries(
         self, project_id: str, candidates: tuple[AnalysisCandidate, ...]
@@ -338,6 +464,171 @@ class ReviewInboxService:
         )
         diff = _payload_diff(memory.payload, candidate_payload) if memory else ()
         return ConflictDetail(entry=entry, matched_memory=memory, diff=diff)
+
+
+class _InboxGraph:
+    """창 스캔 한 번의 작업 메모 — 읽은 후보·가시성·멤버·그룹을 한 요청 안에서만
+    들고 있다(요청 사이 캐시가 아니다). 소속 규칙은 :meth:`ReviewInboxService.
+    _identity_summaries` 와 같다:
+
+    - 그룹은 non-closed 만, (created_at, group_id) 순.
+    - roster = 그 그룹 멤버 중 가시(needs_review·미승격) 후보, id 순. 2 미만이면
+      그룹이 아니다.
+    - 후보는 자기가 roster 에 든 첫 그룹에 배정된다.
+    - 항목 키 = 그 그룹에 배정된 멤버의 최소 id.
+    """
+
+    def __init__(self, analysis: AnalysisService, memory: MemoryService,
+                 identity: CandidateIdentityGroupService, project_id: str) -> None:
+        self._analysis, self._memory, self._identity = analysis, memory, identity
+        self.project_id = project_id
+        self._candidates: dict[str, AnalysisCandidate] = {}
+        self._visible: dict[str, bool] = {}
+        self._groups_of: dict[str, tuple[str, ...]] = {}
+        self._groups: dict[str, CandidateIdentityGroup | None] = {}
+        self._members: dict[str, tuple[str, ...]] = {}
+
+    # --- 적재(모두 일괄) ---------------------------------------------------
+
+    def load_batch(self, batch: tuple[AnalysisCandidate, ...]) -> list[str]:
+        """needs_review 로 읽은 batch 를 넣고, 가시 후보 id 를 순서대로 낸다."""
+        for candidate in batch:
+            self._candidates.setdefault(candidate.id, candidate)
+        ids = tuple(candidate.id for candidate in batch)
+        self.ensure_visible(ids)
+        return [cid for cid in ids if self._visible[cid]]
+
+    def ensure_visible(self, candidate_ids) -> bool:
+        """가시성을 채운다. 모두 가시면 True."""
+        unknown = tuple(cid for cid in candidate_ids if cid not in self._candidates)
+        for candidate in self._analysis.candidates_by_ids(
+            project_id=self.project_id, candidate_ids=unknown
+        ):
+            self._candidates[candidate.id] = candidate
+        pending = tuple(sorted({
+            cid for cid in candidate_ids if cid not in self._visible
+        }))
+        reviewable = tuple(
+            cid for cid in pending
+            if cid in self._candidates
+            and self._candidates[cid].status is AnalysisCandidateStatus.NEEDS_REVIEW
+        )
+        promoted = (
+            self._memory.promoted_candidate_ids(self.project_id, reviewable)
+            if reviewable else frozenset()
+        )
+        for cid in pending:
+            self._visible[cid] = cid in reviewable and cid not in promoted
+        return all(self._visible[cid] for cid in candidate_ids)
+
+    def _ensure_memberships(self, candidate_ids) -> set[str]:
+        unknown = tuple(sorted({
+            cid for cid in candidate_ids if cid not in self._groups_of
+        }))
+        found: dict[str, list[str]] = {}
+        for member in self._identity.members_for_candidates(
+            self.project_id, unknown
+        ):
+            found.setdefault(member.candidate_id, []).append(member.group_id)
+        for cid in unknown:
+            self._groups_of[cid] = tuple(found.get(cid, ()))
+        return {gid for cid in candidate_ids for gid in self._groups_of[cid]}
+
+    def _ensure_groups(self, group_ids) -> None:
+        unknown = tuple(sorted(gid for gid in group_ids if gid not in self._groups))
+        if not unknown:
+            return
+        loaded = {
+            group.group_id: group
+            for group in self._identity.groups_by_ids(self.project_id, unknown)
+            if group.status is not IdentityGroupStatus.CLOSED
+        }
+        live = tuple(gid for gid in unknown if gid in loaded)
+        members: dict[str, list[str]] = {}
+        for member in self._identity.members_for_groups(self.project_id, live):
+            members.setdefault(member.group_id, []).append(member.candidate_id)
+        for gid in unknown:
+            self._groups[gid] = loaded.get(gid)
+            self._members[gid] = tuple(members.get(gid, ()))
+        self.ensure_visible(tuple(sorted({
+            cid for gid in live for cid in self._members[gid]
+        })))
+
+    def resolve(self, candidate_ids) -> None:
+        """후보들의 배정과, 배정된 그룹의 항목 키를 계산할 수 있게 적재한다.
+        두 단계다: 후보의 그룹 → 그 그룹 roster 멤버의 그룹(멤버가 더 오래된
+        다른 그룹에 배정될 수 있어 키 계산에 필요하다)."""
+        self._ensure_groups(self._ensure_memberships(candidate_ids))
+        rosters = {
+            cid for gid in {self.assignment(cid) for cid in candidate_ids}
+            if gid is not None for cid in self.roster(gid)
+        }
+        self._ensure_groups(self._ensure_memberships(rosters))
+
+    def ancestors(self, candidate_ids) -> dict[str, str]:
+        """조상 id(자기 포함) → 가시 후보 id. 깊이만큼 일괄 조회한다."""
+        mapping = {cid: cid for cid in candidate_ids}
+        frontier = {cid: self._candidates[cid] for cid in candidate_ids}
+        while frontier:
+            wanted = {
+                candidate.supersedes_candidate_id: origin
+                for origin, candidate in frontier.items()
+                if candidate.supersedes_candidate_id is not None
+            }
+            missing = tuple(sorted(
+                cid for cid in wanted if cid not in self._candidates
+            ))
+            for candidate in self._analysis.candidates_by_ids(
+                project_id=self.project_id, candidate_ids=missing
+            ):
+                self._candidates[candidate.id] = candidate
+            frontier = {}
+            for ancestor_id, origin in wanted.items():
+                if ancestor_id not in self._candidates:
+                    continue  # 종전 get_candidate 는 여기서 실패했다 — 끊긴 사슬.
+                mapping[ancestor_id] = origin
+                frontier[origin] = self._candidates[ancestor_id]
+        return mapping
+
+    # --- 계산 -------------------------------------------------------------
+
+    def candidate(self, candidate_id: str) -> AnalysisCandidate:
+        return self._candidates[candidate_id]
+
+    def group(self, group_id: str) -> CandidateIdentityGroup:
+        group = self._groups[group_id]
+        assert group is not None
+        return group
+
+    def roster(self, group_id: str) -> tuple[str, ...]:
+        if self._groups.get(group_id) is None:
+            return ()
+        return tuple(sorted(
+            cid for cid in self._members[group_id] if self._visible.get(cid)
+        ))
+
+    def assignment(self, candidate_id: str) -> str | None:
+        if not self._visible.get(candidate_id):
+            return None
+        live = sorted(
+            (
+                self._groups[gid] for gid in self._groups_of.get(candidate_id, ())
+                if self._groups.get(gid) is not None
+            ),
+            key=lambda group: (group.created_at, group.group_id),
+        )
+        for group in live:
+            if len(self.roster(group.group_id)) >= 2:
+                return group.group_id
+        return None
+
+    def assigned_members(self, group_id: str) -> tuple[str, ...]:
+        return tuple(
+            cid for cid in self.roster(group_id) if self.assignment(cid) == group_id
+        )
+
+    def entry_key(self, group_id: str) -> str:
+        return self.assigned_members(group_id)[0]
 
 
 def _payload_diff(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[FieldDiff, ...]:

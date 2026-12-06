@@ -252,6 +252,31 @@ class InMemoryAnalysisRepository:
             and candidate.status is AnalysisCandidateStatus.NEEDS_REVIEW
         )
 
+    def list_needs_review_after(
+        self, project_id: str, after: str | None, limit: int
+    ) -> tuple[AnalysisCandidate, ...]:
+        return tuple(sorted(
+            (
+                candidate for candidate in self.list_needs_review_candidates(project_id)
+                if after is None or candidate.id > after
+            ),
+            key=lambda candidate: candidate.id,
+        )[:limit])
+
+    def list_needs_review_candidate_ids(self, project_id: str) -> tuple[str, ...]:
+        return tuple(
+            candidate.id for candidate in self.list_needs_review_candidates(project_id)
+        )
+
+    def list_candidates_by_ids(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[AnalysisCandidate, ...]:
+        return tuple(
+            self.candidates[candidate_id] for candidate_id in candidate_ids
+            if candidate_id in self.candidates
+            and self.candidates[candidate_id].project_id == project_id
+        )
+
     def purge_project(self, project_id: str) -> None:
         # D8-6b: project 의 analysis 그래프(jobs·tasks·candidates) 전부 파기(직접 project_id 스코프).
         self.jobs = {jid: j for jid, j in self.jobs.items() if j.project_id != project_id}
@@ -699,6 +724,22 @@ class AnalysisService:
         self, *, project_id: str, candidate_id: str
     ) -> AnalysisCandidate:
         return self._require_candidate(project_id, candidate_id)
+
+    # 검토함 창 스캔(v1.9.10)용 — 모두 저장소 왕복 한 번.
+    def list_needs_review_after(
+        self, *, project_id: str, after: str | None, limit: int
+    ) -> tuple[AnalysisCandidate, ...]:
+        return self._repo.list_needs_review_after(project_id, after, limit)
+
+    def needs_review_candidate_ids(self, *, project_id: str) -> tuple[str, ...]:
+        return self._repo.list_needs_review_candidate_ids(project_id)
+
+    def candidates_by_ids(
+        self, *, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[AnalysisCandidate, ...]:
+        if not candidate_ids:
+            return ()
+        return self._repo.list_candidates_by_ids(project_id, candidate_ids)
 
     def transition_candidate(
         self,

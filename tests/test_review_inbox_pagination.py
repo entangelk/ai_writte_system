@@ -88,7 +88,6 @@ class EntryPagingTest(unittest.TestCase):
         pages = _walk(client, project_id, limit=3)
 
         self.assertEqual([len(_entries_of(p["items"])) for p in pages], [3, 3, 1])
-        self.assertTrue(all(p["total_entries"] == 7 for p in pages))
         seen = [item["candidate_id"] for p in pages for item in p["items"]]
         self.assertEqual(len(seen), len(set(seen)), "pages overlap")
         self.assertEqual(
@@ -107,6 +106,7 @@ class EntryPagingTest(unittest.TestCase):
         _seed(analysis, groups, project_id, grouped=2, lone=3)
 
         whole = _page(client, project_id, limit=200)["items"]
+        self.assertNotIn("total_entries", _page(client, project_id))
         paged = [i for p in _walk(client, project_id, limit=2) for i in p["items"]]
 
         self.assertEqual(
@@ -120,7 +120,6 @@ class EntryPagingTest(unittest.TestCase):
         body = _page(client, project_id)
         self.assertEqual(len(body["items"]), 50)
         self.assertIsNotNone(body["next_cursor"])
-        self.assertEqual(body["total_entries"], 52)
         rest = _page(client, project_id, after=body["next_cursor"])
         self.assertEqual(len(rest["items"]), 2)
         self.assertIsNone(rest["next_cursor"])
@@ -145,7 +144,6 @@ class EntryPagingTest(unittest.TestCase):
 
         seen = [i["candidate_id"] for i in first["items"] + rest["items"]]
         self.assertEqual(sorted(seen), sorted(lone))
-        self.assertEqual(rest["total_entries"], 4)
 
 
 class SummaryTest(unittest.TestCase):

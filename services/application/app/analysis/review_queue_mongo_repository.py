@@ -58,6 +58,12 @@ class MongoReviewQueueRepository:
                  ("_id", ASCENDING)],
                 name="review_queue_by_project_status_id",
             )
+            # v1.9.10: 후보 → 열린 충돌. 검토함 한 페이지의 후보만 묻는다.
+            self._entries.create_index(
+                [("project_id", ASCENDING), ("candidate_id", ASCENDING),
+                 ("status", ASCENDING)],
+                name="review_queue_by_project_candidate_status",
+            )
         except OperationFailure as exc:
             raise MongoReviewQueueRepositorySetupError(
                 "failed to create required review-queue MongoDB indexes"
@@ -86,6 +92,18 @@ class MongoReviewQueueRepository:
                 "status": ReviewQueueStatus.OPEN.value,
             }
         ).sort("_id", ASCENDING)
+        return tuple(_to_entry(doc) for doc in cursor)
+
+    def list_open_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[ReviewQueueEntry, ...]:
+        cursor = self._entries.find(
+            {
+                "project_id": project_id,
+                "candidate_id": {"$in": list(candidate_ids)},
+                "status": ReviewQueueStatus.OPEN.value,
+            }
+        )
         return tuple(_to_entry(doc) for doc in cursor)
 
     def get_entry(self, entry_id: str) -> ReviewQueueEntry | None:

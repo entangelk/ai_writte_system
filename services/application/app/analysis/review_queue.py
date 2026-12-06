@@ -84,6 +84,10 @@ class ReviewQueueRepository(Protocol):
         self, project_id: str, candidate_id: str
     ) -> tuple[ReviewQueueEntry, ...]: ...
 
+    def list_open_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[ReviewQueueEntry, ...]: ...
+
     def get_entry(self, entry_id: str) -> ReviewQueueEntry | None: ...
 
     def purge_project(self, project_id: str) -> None: ...
@@ -117,6 +121,16 @@ class InMemoryReviewQueueRepository:
             if entry.project_id == project_id
             and entry.candidate_id == candidate_id
             and entry.status is ReviewQueueStatus.OPEN
+        )
+
+    def list_open_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[ReviewQueueEntry, ...]:
+        wanted = set(candidate_ids)
+        return tuple(
+            entry
+            for entry in self.list_open_for_project(project_id)
+            if entry.candidate_id in wanted
         )
 
     def get_entry(self, entry_id: str) -> ReviewQueueEntry | None:
@@ -170,6 +184,14 @@ class ReviewQueueService:
 
     def list_open(self, project_id: str) -> tuple[ReviewQueueEntry, ...]:
         return self._repository.list_open_for_project(project_id)
+
+    def list_open_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[ReviewQueueEntry, ...]:
+        """후보 여럿의 열린 충돌 — 왕복 한 번(검토함 창 스캔, v1.9.10)."""
+        if not candidate_ids:
+            return ()
+        return self._repository.list_open_for_candidates(project_id, candidate_ids)
 
     def get(self, *, project_id: str, entry_id: str) -> ReviewQueueEntry:
         entry = self._repository.get_entry(entry_id)

@@ -172,6 +172,13 @@ class MongoCandidateIdentityGroupRepositoryTest(unittest.TestCase):
         self.assertEqual(
             self.members.indexes,
             [(
+                # v1.9.10 검토함 창 스캔: 후보 → 그룹, 그룹 → 멤버 역조회.
+                [("project_id", 1), ("candidate_id", 1), ("candidate_type", 1)],
+                {"name": "candidate_identity_group_members_by_candidate"},
+            ), (
+                [("project_id", 1), ("group_id", 1), ("candidate_type", 1)],
+                {"name": "candidate_identity_group_members_by_group"},
+            ), (
                 [
                     ("project_id", 1), ("candidate_type", 1),
                     ("group_id", 1), ("candidate_id", 1),
@@ -182,6 +189,13 @@ class MongoCandidateIdentityGroupRepositoryTest(unittest.TestCase):
         self.assertEqual(
             self.relations.indexes,
             [(
+                # v1.9.10: 끝점 → relation(left·right 각각, $or 의 두 갈래).
+                [("project_id", 1), ("left_candidate_id", 1), ("candidate_type", 1)],
+                {"name": "candidate_identity_relations_by_left"},
+            ), (
+                [("project_id", 1), ("right_candidate_id", 1), ("candidate_type", 1)],
+                {"name": "candidate_identity_relations_by_right"},
+            ), (
                 [
                     ("project_id", 1), ("candidate_type", 1),
                     ("left_candidate_id", 1), ("right_candidate_id", 1),

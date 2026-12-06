@@ -148,6 +148,26 @@ class CandidateIdentityGroupRepository(Protocol):
     ) -> tuple[CandidateIdentityGroupMember, ...]:
         """프로젝트의 모든 그룹 멤버를 ``list_members`` 와 같은 순서로 한 번에."""
 
+    def list_members_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        """이 후보들이 든 멤버 행(그룹 무관) — 검토함 창 스캔(v1.9.10)."""
+
+    def list_members_for_groups(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        """이 그룹들의 멤버 행 전부."""
+
+    def list_groups_by_ids(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroup, ...]:
+        """id 로 그룹 여럿 — 없는 id 는 빠진다."""
+
+    def list_relations_touching(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityRelation, ...]:
+        """한 끝이라도 이 후보들인 relation."""
+
     def upsert_relation(self, relation: CandidateIdentityRelation) -> None: ...
 
     def get_relation(
@@ -245,6 +265,44 @@ class InMemoryCandidateIdentityGroupRepository:
                 ),
                 key=lambda member: (member.added_at, member.candidate_id),
             )
+        )
+
+    def list_members_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        wanted = set(candidate_ids)
+        return tuple(
+            member for member in self.list_project_members(project_id)
+            if member.candidate_id in wanted
+        )
+
+    def list_members_for_groups(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        wanted = set(group_ids)
+        return tuple(
+            member for member in self.list_project_members(project_id)
+            if member.group_id in wanted
+        )
+
+    def list_groups_by_ids(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroup, ...]:
+        return tuple(
+            self._groups[group_id] for group_id in group_ids
+            if group_id in self._groups
+            and self._groups[group_id].project_id == project_id
+        )
+
+    def list_relations_touching(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityRelation, ...]:
+        wanted = set(candidate_ids)
+        return tuple(
+            relation for relation in self._relations.values()
+            if relation.project_id == project_id
+            and (relation.left_candidate_id in wanted
+                 or relation.right_candidate_id in wanted)
         )
 
     def upsert_relation(self, relation: CandidateIdentityRelation) -> None:
@@ -452,6 +510,35 @@ class CandidateIdentityGroupService:
         """모든 그룹의 멤버를 한 번에(v1.9.8) — 그룹마다 ``list_members`` 를
         부르면 그룹 수의 두 배만큼 왕복한다(그룹 확인 + 멤버)."""
         return self._repo.list_project_members(project_id)
+
+    # 검토함 창 스캔(v1.9.10)용 일괄 조회 — 모두 저장소 왕복 한 번.
+    def members_for_candidates(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        if not candidate_ids:
+            return ()
+        return self._repo.list_members_for_candidates(project_id, candidate_ids)
+
+    def members_for_groups(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        if not group_ids:
+            return ()
+        return self._repo.list_members_for_groups(project_id, group_ids)
+
+    def groups_by_ids(
+        self, project_id: str, group_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityGroup, ...]:
+        if not group_ids:
+            return ()
+        return self._repo.list_groups_by_ids(project_id, group_ids)
+
+    def relations_touching(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> tuple[CandidateIdentityRelation, ...]:
+        if not candidate_ids:
+            return ()
+        return self._repo.list_relations_touching(project_id, candidate_ids)
 
     def record_relation(
         self,
