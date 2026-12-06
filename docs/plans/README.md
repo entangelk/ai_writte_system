@@ -83,7 +83,7 @@
 | [`identity-group-approval-async-job-decisions.md`](identity-group-approval-async-job-decisions.md) | 그룹 승인을 비동기 잡으로 — 동기 승인이 LLM 지연으로 프록시 100초를 넘겨 524(실행 위치·API·재시도·진행 표시) | **구현 완료 — D1~D4 전부 A**(2026-12-04, SoT v1.9.1) |
 | [`identity-judging-fanout-and-name-drift-decisions.md`](identity-judging-fanout-and-name-drift-decisions.md) | 실연재 코퍼스가 드러낸 정체성 판정 O(n²) 팬아웃(떡밥 판정 기아)과 1인칭 인물 이름 갈래 | **Resolved — 판정 그룹 대표 규칙 · 추출 프롬프트 v9 · 사건 최근접 1개 구현 완료**(2026-12-05, SoT v1.9.3·v1.9.5) |
 | [`review-inbox-pagination-decisions.md`](review-inbox-pagination-decisions.md) | 600화 규모에서 검토함 목록이 읽기 목표(p95 200ms)를 넘는 문제 — 응답 계약·화면을 바꾸는 페이지 나누기 | **Resolved — A 채택**(개수 API + 항목 단위 응답 페이지, v1.9.9) |
-| [`review-inbox-storage-paging-design.md`](review-inbox-storage-paging-design.md) | 검토함 저장소 단위 페이지(B) 설계 — 커서 뒤 후보만 읽어 응답 시간을 프로젝트 크기와 무관하게 | **Draft — 설계만**(추천 B1 창 스캔, 착수는 트리거·오너 지시) |
+| [`review-inbox-storage-paging-design.md`](review-inbox-storage-paging-design.md) | 검토함 저장소 단위 페이지(B) 설계 — 커서 뒤 후보만 읽어 응답 시간을 프로젝트 크기와 무관하게 | **Implemented — B1 창 스캔**(v1.9.10, `total_entries` 제거) |
 | [`analysis-run-async-job-decisions.md`](analysis-run-async-job-decisions.md) | 분석 실행·최종 저장을 비동기 잡으로 — 분석 1건이 대부분 프록시 100초 초과(범위·잡 상태 위치·중단 잡·API·최종 저장·과금) | **구현 완료 — D1~D6 전부 A**(2026-12-04, SoT v1.9.2) |
 
 ### Phase 3 — 파생 색인

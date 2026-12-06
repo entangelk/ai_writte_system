@@ -1,6 +1,6 @@
 # 검토함 저장소 단위 페이지(B) — 설계
 
-**상태**: Draft — 설계만. 구현은 오너 착수 지시 뒤(오너 2026-12-06: *"작업은 A만 B는 설계부터 해보자구"*).
+**상태**: Implemented — B1(SoT v1.9.10, 오너 2026-12-06: *"그래 B1으로 가봐."*). `total_entries` 는 ① 제거. 구현 기록과 실측은 [작업 로그](../daily_logs/2026-12-06/work_log.md) §7.
 **선행**: [`review-inbox-pagination-decisions.md`](review-inbox-pagination-decisions.md) A(v1.9.9, 항목 단위 응답 페이지 + 개수 API).
 **정본 SoT**: `docs/system-contract-sot.md` v1.9.9. 이 설계는 계약을 바꾸지 않는 것을 목표로 한다. 바뀌는 곳은 아래 "계약 영향"에 따로 적는다.
 
@@ -54,7 +54,7 @@ cursor 뒤 needs_review 후보를 _id 순으로 batch(= limit × 2) 만큼 읽�
 
 | 항목 | 내용 |
 |---|---|
-| 인덱스 | `candidate_identity_group_members {project_id, candidate_id, candidate_type}` — 후보 → 그룹 역조회(지금 unique 는 group_id 가 candidate_id 앞). `candidate_identity_relations {project_id, candidate_type, right_candidate_id}` — right 쪽 $in(지금 unique 는 left 선두) |
+| 인덱스 | `candidate_identity_group_members {project_id, candidate_id, candidate_type}` — 후보 → 그룹 역조회(지금 unique 는 group_id 가 candidate_id 앞). `candidate_identity_relations {project_id, right_candidate_id, candidate_type}` — right 쪽 $in(지금 unique 는 left 선두). 구현에서 `review_queue {project_id, candidate_id, status}`(페이지 후보의 열린 충돌)를 더했다. 그룹 → 멤버·left 쪽은 unique 가 `candidate_type` 값마다 건너뛰며 받아 따로 걸지 않았다(실측) |
 | 저장소 메서드 | `list_needs_review_after(project_id, after, limit)` · `list_members_for_candidates(project_id, ids)` · `list_members_for_groups(project_id, group_ids)` · `get_candidates(project_id, ids)`(가시성·조상 사슬) · `list_relations_touching(project_id, ids)` |
 | 조상 사슬 | 페이지 roster 후보들의 `supersedes_candidate_id` 를 따라 일괄 조회(깊이만큼 왕복, 보통 0~1) |
 
@@ -80,8 +80,8 @@ cursor 뒤 needs_review 후보를 _id 순으로 batch(= limit × 2) 만큼 읽�
 | 필드 | A(v1.9.9) | B1 | 처리안 |
 |---|---|---|---|
 | `items`·`next_cursor` 순서·키 | 첫 등장·첫 후보 id | 같다 | 무변 — 대조 테스트로 잠근다 |
-| `total_entries` | 정확 | 싸게 못 낸다(전체 그룹 계산 필요) | **결정 필요**: ① 필드 제거(화면은 개수 API의 후보 수만 표시) ② 첫 페이지에서만 계산 ③ 유지하되 O(N) 감수. 추천 ① — 화면의 "N / M개 표시"를 "후보 M개 중 N항목 표시"로 바꾼다 |
-| 개수 API `candidate_count` | needs_review 전부 읽어 승격 제외 | 집계 질의 하나(`$match` needs_review → `$lookup` memory_entries.source_candidate_id → 승격 제외 → `$count`) | 응답 무변. 전송은 0, DB 안에서만 O(N) |
+| `total_entries` | 정확 | 싸게 못 낸다(전체 그룹 계산 필요) | **① 제거로 결정**(B1 착수와 함께). 화면은 "N항목 표시" |
+| 개수 API `candidate_count` | needs_review 전부 읽어 승격 제외 | needs_review **id 만**(인덱스 covered, 본문 판독 0) + 그 id 의 승격 여부 `$in` 한 번 | 응답 무변. 집계(`$lookup`)안보다 단순해 이쪽으로 했다. 600화 p95 100→16ms |
 
 ## 검증 계획
 
@@ -98,7 +98,7 @@ cursor 뒤 needs_review 후보를 _id 순으로 batch(= limit × 2) 만큼 읽�
 
 ## 이번에 정하지 않는 것
 
-- B 착수 시점(트리거 또는 오너 지시).
-- `total_entries` 처리안(위 ①~③).
+- ~~B 착수 시점~~ — 오너 지시로 B1 착수(2026-12-06).
+- ~~`total_entries` 처리안~~ — ① 제거.
 - 작품 기억 목록 페이지(별도 결정, 브리프 A 후속 고려).
 - B2 읽기 모델.
