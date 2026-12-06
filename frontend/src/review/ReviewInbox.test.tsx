@@ -361,6 +361,29 @@ describe("ReviewInbox — 정체성 그룹", () => {
     expect(screen.getAllByText("비밀 통로를 알고 있다")).toHaveLength(3);
   });
 
+  // 동명이인 태그(2026-12-06 브리프 D2=C1). under — 요청을 안 보내거나 태그를 안
+  // 실으면 요청 단정이, over — 태그를 그룹 단위로 보내면(그룹 이름 교정처럼) 후보
+  // 경로 단정이 실패한다.
+  it("tags one grouped character as a homonym and shows the tag after reload", async () => {
+    const tagged = mixedInbox();
+    tagged.items[1] = member("c3", "j2", "서윤", null);
+    (tagged.items[1].payload as Record<string, string>).homonym_tag = "형사";
+    const fetchMock = mockFetch(
+      { body: mixedInbox() },
+      { body: { original_candidate_id: "c2", candidate_id: "c3", group_id: null, idempotent_replay: false } },
+      { body: tagged },
+    );
+    renderInbox();
+    const buttons = await screen.findAllByRole("button", { name: "동명이인 태그" });
+    expect(buttons).toHaveLength(3);
+    await userEvent.click(buttons[1]);
+    await userEvent.type(screen.getByRole("textbox", { name: /동명이인 태그/ }), " 형사 ");
+    await userEvent.click(screen.getByRole("button", { name: "태그 적용" }));
+    await waitFor(() => expect(screen.getByText("형사")).toBeInTheDocument());
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/projects/p1/analysis/candidates/c2/homonym-tag");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ homonym_tag: "형사" });
+  });
+
   it("folds grouped members into one group row and leaves ungrouped rows alone", async () => {
     mockFetch({ body: mixedInbox() });
     renderInbox();

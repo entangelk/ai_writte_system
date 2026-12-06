@@ -16,6 +16,7 @@ export const MEMORY_FIELD_LABELS: Record<string, string> = {
   name: "이름",
   observation: "관찰",
   aspect: "측면",
+  homonym_tag: "동명이인 태그",
   event: "사건",
   question: "질문",
   horizon: "떡밥 길이",

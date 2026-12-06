@@ -1282,6 +1282,14 @@ export function correctIdentityGroupName(projectId: string, groupId: string, exp
   });
 }
 
+/** 동명이인 태그(2026-12-06 브리프 D2=C1). 검토 대기 새 버전을 만들고 이름+태그로
+ * 다시 묶는다 — 승인하지 않는다. 빈 문자열은 태그를 지운다. */
+export function tagCandidateHomonym(projectId: string, candidateId: string, homonymTag: string): Promise<{ original_candidate_id: string; candidate_id: string; group_id: string | null; idempotent_replay: boolean }> {
+  return request(`/projects/${projectId}/analysis/candidates/${candidateId}/homonym-tag`, {
+    method: "POST", body: JSON.stringify({ homonym_tag: homonymTag }),
+  });
+}
+
 export function rejectIdentityGroup(
   projectId: string,
   groupId: string,

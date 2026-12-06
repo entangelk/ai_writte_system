@@ -14,6 +14,7 @@ import {
   rejectCandidate,
   rejectIdentityGroup,
   resolveGateFinding,
+  tagCandidateHomonym,
   type IdentityGroupApprovalState,
   type IdentityGroupRejectResult,
   type ReviewAffordance,
@@ -42,6 +43,7 @@ const CANDIDATE_TYPE_LABELS: Record<string, string> = {
 
 const PAYLOAD_FIELD_LABELS: Record<string, string> = {
   name: "이름",
+  homonym_tag: "동명이인 태그",
   observation: "관찰",
   event: "사건",
   question: "미해결 질문",
@@ -151,6 +153,7 @@ export function ReviewInbox() {
   const [busy, setBusy] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [groupNameDraft, setGroupNameDraft] = useState<{ groupId: string; name: string } | null>(null);
+  const [tagDraft, setTagDraft] = useState<{ candidateId: string; tag: string } | null>(null);
   // Kept out of `data` on purpose: the reload after an action replaces `data`,
   // and a partial pass (conflict/failed/pending members) must not disappear
   // with it — "부분 실패는 성공처럼 닫지 않는다" lives here.
@@ -383,7 +386,37 @@ export function ReviewInbox() {
             {ACTION_LABELS.reject}
           </button>
         )}
+        {item.candidate_type === "character_observation" && (
+          <button type="button" className="ghost" disabled={busy !== null}
+            onClick={() => setTagDraft({ candidateId: item.candidate_id, tag: String(item.payload.homonym_tag ?? "") })}>
+            동명이인 태그
+          </button>
+        )}
       </div>
+    );
+  }
+
+  // 같은 이름은 같은 인물로 묶인다(2026-12-06). 다른 사람이면 태그를 붙여 떼어 낸다 —
+  // 서버가 새 검토 대기 버전을 만들고 이름+태그가 같은 후보와 다시 묶는다.
+  function tagForm(item: ReviewInboxItem) {
+    if (tagDraft?.candidateId !== item.candidate_id) return null;
+    const inputId = `homonym-tag-${item.candidate_id}`;
+    return (
+      <form className="group-name-form" onSubmit={(event) => {
+        event.preventDefault();
+        void runAction(`homonym-tag:${item.candidate_id}`, async () => {
+          await tagCandidateHomonym(projectId!, item.candidate_id, tagDraft.tag.trim());
+          setTagDraft(null);
+        });
+      }}>
+        <label htmlFor={inputId}>동명이인 태그 — 같은 이름의 다른 사람을 가릅니다(비우면 태그를 지웁니다)</label>
+        <input id={inputId} value={tagDraft.tag} placeholder="예: 형사"
+          onChange={(event) => setTagDraft({ candidateId: item.candidate_id, tag: event.target.value })} />
+        <div className="row-actions">
+          <button type="submit" disabled={busy !== null}>태그 적용</button>
+          <button type="button" className="ghost" disabled={busy !== null} onClick={() => setTagDraft(null)}>취소</button>
+        </div>
+      </form>
     );
   }
 
@@ -599,6 +632,7 @@ export function ReviewInbox() {
               <li className="review-row" key={item.candidate_id}>
                 {candidateSummary(item)}
                 {candidateActions(item)}
+                {tagForm(item)}
               </li>
             ))}
           </ul>
@@ -660,6 +694,7 @@ export function ReviewInbox() {
                   >
                     {candidateSummary(entry.item)}
                     {candidateActions(entry.item)}
+                    {tagForm(entry.item)}
                   </li>
                 ),
               )}
