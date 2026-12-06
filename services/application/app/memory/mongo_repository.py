@@ -61,6 +61,12 @@ class MongoMemoryRepository:
                 [("project_id", ASCENDING)],
                 name="memory_entries_by_project",
             )
+            # v1.9.8: 정렬 키(_id)를 꼬리에 둔 목록 인덱스 — 없으면 플래너가 _id 인덱스로
+            # 모든 프로젝트 문서를 훑는다.
+            self._memories.create_index(
+                [("project_id", ASCENDING), ("_id", ASCENDING)],
+                name="memory_entries_by_project_id",
+            )
         except OperationFailure as exc:
             raise MongoMemoryRepositorySetupError(
                 "failed to create required memory MongoDB indexes"

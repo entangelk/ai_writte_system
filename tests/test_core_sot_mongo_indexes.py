@@ -46,6 +46,7 @@ def _repo_with_indexes(*, fail_on_name: str | None = None):
     repo._chapters = _FakeCollection(fail_on_name=fail_on_name)
     repo._scene_notes = _FakeCollection(fail_on_name=fail_on_name)
     repo._scene_drafts = _FakeCollection(fail_on_name=fail_on_name)
+    repo._projects = _FakeCollection(fail_on_name=fail_on_name)
     return repo
 
 
@@ -56,7 +57,12 @@ class MongoIndexSetupTests(unittest.TestCase):
         repo = _repo_with_indexes()
 
         repo.ensure_indexes()
-        self.assertEqual(repo._drafts.calls, [])
+        # v1.9.8: ensure_indexes 는 drafts 에 질의 인덱스만 건다 — unique 는 없다.
+        self.assertEqual(
+            [kwargs.get("unique") for _keys, kwargs in repo._drafts.calls],
+            [None],
+        )
+        repo._drafts.calls.clear()
 
         repo.ensure_draft_position_index()
         self.assertEqual(
@@ -86,8 +92,21 @@ class MongoIndexSetupTests(unittest.TestCase):
                         ("idempotency_key", 1),
                     ],
                     {"unique": True, "name": "uniq_save_request"},
-                )
+                ),
+                (
+                    [("draft_id", 1), ("version_number", 1)],
+                    {"name": "versions_by_draft"},
+                ),
             ],
+        )
+        # v1.9.8: 목록 질의 인덱스 — 정렬 키(_id)를 꼬리에 둔다.
+        self.assertEqual(
+            repo._projects.calls,
+            [([("owner_id", 1), ("_id", 1)], {"name": "projects_by_owner"})],
+        )
+        self.assertEqual(
+            repo._drafts.calls,
+            [([("project_id", 1), ("_id", 1)], {"name": "drafts_by_project"})],
         )
         self.assertEqual(
             repo._blocks.calls,

@@ -74,6 +74,10 @@ class MongoGateFindingRepositoryTest(unittest.TestCase):
         self.assertEqual(self.collection.indexes, [(
             [("project_id", 1), ("status", 1)],
             {"name": "gate_findings_by_project_status"},
+        ), (
+            # v1.9.8: list_open 의 _id 정렬을 인덱스가 받는다.
+            [("project_id", 1), ("status", 1), ("_id", 1)],
+            {"name": "gate_findings_by_project_status_id"},
         )])
 
     def test_upsert_get_and_open_listing_round_trip(self):

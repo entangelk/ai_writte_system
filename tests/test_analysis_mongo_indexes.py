@@ -89,6 +89,11 @@ class MongoAnalysisIndexSetupTests(unittest.TestCase):
                     [("project_id", 1), ("job_id", 1)],
                     {"name": "analysis_candidates_by_job"},
                 ),
+                (
+                    # v1.9.8: needs_review 목록의 _id 정렬을 인덱스가 받는다.
+                    [("project_id", 1), ("status", 1), ("_id", 1)],
+                    {"name": "analysis_candidates_by_status"},
+                ),
             ],
         )
         # 분석 실행 요청(2026-12-04 D2=A): 파기용 project 인덱스와 claim 정렬 인덱스.

@@ -110,6 +110,25 @@ class MongoCoreSotRepository:
                 unique=True,
                 name="uniq_save_request",
             )
+            # list_versions() 는 draft_id 만으로 찾는다 — 위 unique 는 project_id
+            # 선두라 못 쓰고, 없으면 모든 프로젝트의 버전을 훑는다(v1.9.8).
+            self._versions.create_index(
+                [("draft_id", ASCENDING), ("version_number", ASCENDING)],
+                name="versions_by_draft",
+            )
+            # 목록 질의는 project_id 로 거르고 _id 로 정렬한다. project_id 단독
+            # 인덱스로는 플래너가 정렬을 피하려 _id 인덱스를 끝까지 훑는다 — 다른
+            # 사용자 문서까지 읽는다. 정렬 키를 꼬리에 둔다(v1.9.8).
+            self._projects.create_index(
+                [("owner_id", ASCENDING), ("_id", ASCENDING)],
+                name="projects_by_owner",
+            )
+            # unique 가 아닌 질의 인덱스다. 위치 unique 는 여전히 OU migration 만
+            # 건다(ensure_draft_position_index).
+            self._drafts.create_index(
+                [("project_id", ASCENDING), ("_id", ASCENDING)],
+                name="drafts_by_project",
+            )
             self._project_briefs.create_index(
                 [("project_id", ASCENDING), ("version_number", ASCENDING)],
                 unique=True,

@@ -15,6 +15,12 @@ class MongoGateFindingRepository:
             [("project_id", ASCENDING), ("status", ASCENDING)],
             name="gate_findings_by_project_status",
         )
+        # v1.9.8: 정렬 키(_id)를 꼬리에 둔 목록 인덱스 — 없으면 플래너가 _id 인덱스로
+        # 모든 프로젝트 문서를 훑는다.
+        self._entries.create_index(
+            [("project_id", ASCENDING), ("status", ASCENDING), ("_id", ASCENDING)],
+            name="gate_findings_by_project_status_id",
+        )
 
     @classmethod
     def from_uri(cls, uri: str, *, db_name: str = DEFAULT_DB_NAME):

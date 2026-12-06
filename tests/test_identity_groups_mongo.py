@@ -163,6 +163,10 @@ class MongoCandidateIdentityGroupRepositoryTest(unittest.TestCase):
             [(
                 [("project_id", 1), ("candidate_type", 1), ("status", 1)],
                 {"name": "candidate_identity_groups_by_project_type_status"},
+            ), (
+                # v1.9.8: list_groups 의 project_id 필터 + _id 정렬용.
+                [("project_id", 1), ("_id", 1), ("candidate_type", 1)],
+                {"name": "candidate_identity_groups_by_project"},
             )],
         )
         self.assertEqual(

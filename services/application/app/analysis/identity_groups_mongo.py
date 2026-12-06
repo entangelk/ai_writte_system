@@ -74,6 +74,15 @@ class MongoCandidateIdentityGroupRepository:
                 ],
                 name="candidate_identity_groups_by_project_type_status",
             )
+            # v1.9.8: 정렬 키(_id)를 꼬리에 둔 목록 인덱스 — 없으면 플래너가 _id 인덱스로
+            # 모든 프로젝트 문서를 훑는다.
+            # candidate_type 은 계획의 "모든 index 축에 포함" 문장 때문에 꼬리에
+            # 둔다 — _id 가 유일하니 질의에는 영향이 없다.
+            self._groups.create_index(
+                [("project_id", ASCENDING), ("_id", ASCENDING),
+                 ("candidate_type", ASCENDING)],
+                name="candidate_identity_groups_by_project",
+            )
             self._members.create_index(
                 [
                     ("project_id", ASCENDING),
