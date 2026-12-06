@@ -22,6 +22,11 @@ from services.application.app.memory.service import MemoryService
 #: 싣는 텍스트 조각에 두 번째 숫자를 만들지 않는다(notes.py 선례).
 IDENTITY_RATIONALE_SUMMARY_MAX_CHARS = 200
 
+#: 검토함 목록 한 페이지의 항목 수(브리프 A, 2026-12-06). 상한이 없으면 페이지가
+#: 막으려던 "한 응답에 전부"가 요청 하나로 다시 열린다.
+REVIEW_INBOX_PAGE_DEFAULT = 50
+REVIEW_INBOX_PAGE_MAX = 200
+
 
 @dataclass(frozen=True, slots=True)
 class FieldDiff:
@@ -68,6 +73,15 @@ class ReviewInboxItem:
     identity_group: IdentityGroupSummary | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ReviewInboxPage:
+    items: tuple[ReviewInboxItem, ...]
+    #: 다음 페이지를 이어 받을 커서(마지막 항목의 키). 마지막 페이지면 None.
+    next_cursor: str | None
+    #: 커서와 무관한 전체 항목 수(그룹 하나 = 1).
+    total_entries: int
+
+
 class ReviewInboxNotFound(LookupError):
     pass
 
@@ -98,24 +112,75 @@ class ReviewInboxService:
         )
 
     def list_items(self, *, project_id: str) -> tuple[ReviewInboxItem, ...]:
-        candidates = self._visible_candidates(project_id)
+        return self.list_page(project_id=project_id, limit=None).items
+
+    def list_page(
+        self, *, project_id: str, limit: int | None,
+        after: str | None = None,
+    ) -> "ReviewInboxPage":
+        """검토함을 **항목** 단위로 자른다(v1.9.9, 브리프 A). 항목은 그룹 하나
+        또는 그룹 없는 후보 하나다 — 그룹이 페이지 경계에서 쪼개지지 않는다.
+
+        순서는 화면이 써 온 "첫 등장"과 같다: 후보 ``_id`` 순으로 훑어 그룹은
+        첫 구성원 자리에 놓는다. 항목 키는 그 첫 후보의 id 이고, 커서는 마지막
+        항목의 키다. 검토 중 앞 항목이 빠져도 뒤 항목을 건너뛰지 않는다(그룹의
+        첫 구성원이 빠져 키가 커지면 다시 보일 수는 있다 — 화면이 id 로 거른다).
+        ``limit=None`` 은 전부(종전 ``list_items``)."""
+        # 커서(``>``)와 순서가 같아야 건너뛰지 않는다. Mongo 는 이미 ``_id``
+        # 문자열 순이라 무변이고, in-memory 저장소는 넣은 순서라 여기서 맞춘다.
+        candidates = tuple(sorted(
+            self._visible_candidates(project_id),
+            key=lambda candidate: candidate.id,
+        ))
+        identity_groups = self._identity_summaries(project_id, candidates)
+        entries: list[tuple[str, list[AnalysisCandidate]]] = []
+        entry_of_group: dict[str, list[AnalysisCandidate]] = {}
+        for candidate in candidates:
+            summary = identity_groups.get(candidate.id)
+            if summary is None:
+                entries.append((candidate.id, [candidate]))
+                continue
+            members = entry_of_group.get(summary.group_id)
+            if members is None:
+                members = [candidate]
+                entry_of_group[summary.group_id] = members
+                entries.append((candidate.id, members))
+            else:
+                members.append(candidate)
+        total_entries = len(entries)
+        if after is not None:
+            entries = [entry for entry in entries if entry[0] > after]
+        next_cursor = None
+        if limit is not None and len(entries) > limit:
+            entries = entries[:limit]
+            next_cursor = entries[-1][0]
+        page_ids = {
+            candidate.id for _key, members in entries for candidate in members
+        }
         open_by_candidate: dict[str, list[ReviewQueueEntry]] = {}
         for entry in self._queue.list_open(project_id):
-            open_by_candidate.setdefault(entry.candidate_id, []).append(entry)
-        identity_groups = self._identity_summaries(project_id, candidates)
+            if entry.candidate_id in page_ids:
+                open_by_candidate.setdefault(entry.candidate_id, []).append(entry)
         memories = self._matched_memories(
             project_id,
-            (entry for entries in open_by_candidate.values() for entry in entries),
+            (entry for opened in open_by_candidate.values() for entry in opened),
         )
-        return tuple(
+        items = tuple(
             self._item(
                 candidate,
                 open_by_candidate.get(candidate.id, []),
                 identity_group=identity_groups.get(candidate.id),
                 memories=memories,
             )
-            for candidate in candidates
+            for candidate in candidates if candidate.id in page_ids
         )
+        return ReviewInboxPage(
+            items=items, next_cursor=next_cursor, total_entries=total_entries,
+        )
+
+    def count(self, *, project_id: str) -> int:
+        """검토 대기 후보 수 — 개요 화면용(목록 전체를 내려받지 않게)."""
+        return len(self._visible_candidates(project_id))
 
     def _matched_memories(
         self, project_id: str, entries

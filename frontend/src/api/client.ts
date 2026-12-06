@@ -1134,13 +1134,41 @@ export interface GateFinding {
 export interface ReviewInboxListResponse {
   project_id: string;
   items: ReviewInboxItem[];
+  /** 다음 페이지 커서. 마지막 페이지면 null(SoT v1.9.9). */
+  next_cursor: string | null;
+  /** 커서와 무관한 전체 항목 수 — 그룹 하나 = 1. */
+  total_entries: number;
   gate_findings: GateFinding[];
 }
 
+/** 서버 기본 페이지 크기와 상한(`review_inbox.py` REVIEW_INBOX_PAGE_*). */
+export const REVIEW_INBOX_PAGE_SIZE = 50;
+export const REVIEW_INBOX_PAGE_MAX = 200;
+
 export function listReviewInbox(
   projectId: string,
+  page: { limit?: number; after?: string } = {},
 ): Promise<ReviewInboxListResponse> {
-  return request(`/projects/${projectId}/analysis/review-inbox`);
+  const params = new URLSearchParams();
+  if (page.limit !== undefined) params.set("limit", String(page.limit));
+  if (page.after !== undefined) params.set("after", page.after);
+  const query = params.toString();
+  return request(
+    `/projects/${projectId}/analysis/review-inbox${query ? `?${query}` : ""}`,
+  );
+}
+
+export interface ReviewInboxSummary {
+  project_id: string;
+  candidate_count: number;
+  gate_finding_count: number;
+}
+
+/** 검토할 것의 수만 — 개요가 검토함 전체를 내려받지 않게(SoT v1.9.9). */
+export function getReviewInboxSummary(
+  projectId: string,
+): Promise<ReviewInboxSummary> {
+  return request(`/projects/${projectId}/analysis/review-inbox/summary`);
 }
 
 export function getReviewInboxItem(

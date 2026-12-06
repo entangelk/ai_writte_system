@@ -1,7 +1,7 @@
 # 시스템 정본 계약 SoT
 
 상태: `Approved`
-계약 버전: `v1.9.7`
+계약 버전: `v1.9.8`
 승인일: `2026-06-26`
 최근 갱신일: `2026-12-06`
 목적: 흩어진 계획 문서의 확정된 계약과 서비스 경계를 한 곳에서 추적한다.  
@@ -33,6 +33,7 @@
 
 | 버전 | 날짜 | 변경 | 근거 |
 |---|---|---|---|
+| v1.9.8 | 2026-12-06 | **내부 읽기 API 속도 — 목록 N+1 제거·프로젝트 범위 목록 인덱스. HTTP 계약·operation 무변.** 30화 코퍼스를 600화로 복제한 DB 에서 원고 목록 하나가 Mongo 를 ~4,200번 왕복했다(원고마다 프로젝트·장·버전·job 조회). 검토함은 후보마다 승격 여부, 그룹마다 멤버, 충돌마다 정본을 조회했다. `_id` 정렬 목록 7곳은 다른 사용자 문서까지 훑었다. 저장소·서비스에 일괄 조회(버전·job·장면·승격·멤버·정본)를 더했고, 정렬 키를 꼬리에 둔 인덱스 8개를 새 이름으로 추가했다(기존 키 무변 — 이름 충돌 방지). 검토함 그룹 요약은 relation 한 바퀴로 같은 판단을 한다. 600화 p95: 원고 목록 2,553→37ms · 장 1,997→75ms · 검토함 3,116→355ms · 단건 2,808→237ms. 30화: 각 8·9·18·16ms. 남은 검토함 비용은 데이터 양이라 페이지 나누기 브리프로 넘겼다. | `daily_logs/2026-12-06/work_log.md` · `plans/review-inbox-pagination-decisions.md` |
 | v1.9.7 | 2026-12-06 | **정체성 판정 프롬프트 v3 — 타입별로 "같다"를 정의. HTTP 계약·operation 무변.** v1.9.6 코퍼스 30화에서 인물 그룹 2개가 `contradicted` 가 됐는데, 판정기가 같은 주인공의 서로 다른 특성(정체·취향·장비)을 "동일 인물을 가리키고 있으나 다른 특성이라 다르다"로 판정한 것이었다. `analysis/identity_judge.py`: v2 동결(다이제스트 `ec90a157…`), v3 현행 — 인물은 관찰이 아니라 **사람**이 판정 대상(다른 사실·특성·비밀은 same, 한 사람일 수 없을 때만 different), 사건은 한 번의 일만 same(후속 결과·다음 단계는 different), 떡밥은 같은 미해결 질문이면 표현이 달라도 same(답을 실은 재진술 포함). 실 게이트웨이로 같은 쌍 70개를 다시 판정: 인물 v2 different/uncertain 17 중 15 → same(1 different 유지, 1 파싱 실패), v2 same 11 유지, 사건 same 9 중 4(다음 단계) → different, 떡밥 different 15 유지. | `daily_logs/2026-12-05/work_log.md` |
 | v1.9.6 | 2026-12-05 | **회수된 떡밥의 답이 정본까지 간다 · repair 가 이름·떡밥 목록을 잃지 않는다 · 판정 repair 근거는 한국어 — HTTP 계약·operation 무변.** ① 그룹 승인(`analysis/identity_group_review.py`): 떡밥 그룹에서 답 없는 canonical 에 `answer` 를 가진 멤버가 오면 compare judge 를 부르지 않고 `update`(답이 정본에 올라간다), 답 있는 canonical 을 답 없는 멤버의 judge `update` 가 덮으려 하면 `add_evidence` 로 낮춘다(답을 지우지 않는다). `conflict` 와 다른 타입은 판정 그대로. ② 추출 repair(`analysis/extractor.py`): 본 요청의 `known_character_names`·`open_questions` 를 repair 요청에 그대로 다시 싣고(없던 요청엔 키를 만들지 않는다), repair 출력의 `resolves` 도 같은 순번 열로 푼다 — v1.9.4 의 "repair 는 회수를 버린다" 한계 해소. repair 시스템 프롬프트에 horizon·answer·resolves·이름 안내. ③ 정체성·비교 판정기의 repair 시스템 프롬프트: rationale 은 한국어로, 두 항목에 대해 쓰고 수리·파서 오류를 설명하지 말 것(코퍼스에서 영어 수리 설명이 근거로 저장됐다). ④ 프론트 작품 기억 목록: 답이 있는 떡밥의 본문은 `회수됨 — {답}`. | `daily_logs/2026-12-05/work_log.md` |
 | v1.9.5 | 2026-12-05 | **사건 후보의 정체성 판정은 가장 가까운 이웃 하나만 — HTTP 계약·operation 무변.** v1.9.3 이미지로 같은 원고 11화를 돌린 비교에서 판정 157건 중 사건 76쌍, same 은 1쌍이었다. `analysis/candidate_shortlist.py` `EVENT_CANDIDATE_SHORTLIST_LIMIT = 1`: 사건 focal 의 벡터 shortlist 는 `min(K, 1)`, 떡밥은 K(기본 5, env `ANALYSIS_CANDIDATE_SHORTLIST_LIMIT`) 그대로. 임계값이 아니라 팬아웃 예산이다. 오너 지시로 결정 브리프의 결정 3 추천 A. | `plans/identity-judging-fanout-and-name-drift-decisions.md` |

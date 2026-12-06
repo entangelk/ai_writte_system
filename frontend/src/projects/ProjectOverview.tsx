@@ -5,7 +5,7 @@ import {
   getProject,
   getProjectBrief,
   listCanonicalMemory,
-  listReviewInbox,
+  getReviewInboxSummary,
   putProjectBrief,
   type CanonicalMemory,
   type Project,
@@ -112,7 +112,7 @@ export function ProjectOverview() {
       getProject(projectId),
       getProjectBrief(projectId),
       listCanonicalMemory(projectId),
-      listReviewInbox(projectId),
+      getReviewInboxSummary(projectId),
     ])
       .then(([nextProject, briefResponse, memoryResponse, inbox]) => {
         if (!active) return;
@@ -121,7 +121,7 @@ export function ProjectOverview() {
         setForm(briefForm(briefResponse.brief));
         setEditing(briefResponse.brief === null);
         setMemory(memoryResponse.memory.filter((item) => item.status === "canonical"));
-        setPending(inbox.items.length + inbox.gate_findings.length);
+        setPending(inbox.candidate_count + inbox.gate_finding_count);
         setError(null);
       })
       .catch((err: unknown) => {

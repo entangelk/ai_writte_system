@@ -2301,8 +2301,10 @@ class CombinedBoundaryMatrixTest(unittest.TestCase):
         # tier 에 1경로를 더해 82/113 이 됐다.
         # 분석 실행 비동기 잡(2026-12-04, SoT v1.9.2)의 실행 조회 GET 이 같은
         # 이유로 83/114 를 만들었다.
-        self.assertEqual(len(by_tier["project"]), 83)
-        self.assertEqual(len(tiers), 114)
+        # 검토함 페이지 나누기(2026-12-06, SoT v1.9.9)의 개수 GET 이 project tier
+        # 에 1경로를 더해 84/115 가 됐다.
+        self.assertEqual(len(by_tier["project"]), 84)
+        self.assertEqual(len(tiers), 115)
         # A project tier derived from dependencies must coincide with the path
         # shape; the reverse direction is locked by ProjectAuthorizationTest.
         for path, method in by_tier["project"]:

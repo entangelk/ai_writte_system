@@ -9,6 +9,8 @@ import {
   dismissGateFinding,
   getIdentityGroupApproval,
   listReviewInbox,
+  REVIEW_INBOX_PAGE_MAX,
+  REVIEW_INBOX_PAGE_SIZE,
   rejectCandidate,
   rejectIdentityGroup,
   resolveGateFinding,
@@ -142,6 +144,10 @@ export function ReviewInbox() {
   const [data, setData] = useState<ReviewInboxListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // 지금 보이는 항목 수. 검토 뒤 다시 읽을 때 이만큼(상한까지) 받아, "더 보기"로
+  // 펼친 목록이 첫 페이지로 접히지 않게 한다.
+  const shownEntries = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [groupNameDraft, setGroupNameDraft] = useState<{ groupId: string; name: string } | null>(null);
@@ -164,9 +170,42 @@ export function ReviewInbox() {
     if (projectId === undefined) {
       return;
     }
-    const response = await listReviewInbox(projectId);
+    // 한 페이지 이하만 보고 있으면 기본 페이지 그대로다.
+    const response = await listReviewInbox(
+      projectId,
+      shownEntries.current > REVIEW_INBOX_PAGE_SIZE
+        ? { limit: Math.min(REVIEW_INBOX_PAGE_MAX, shownEntries.current) }
+        : {},
+    );
     setData(response);
   }, [projectId]);
+
+  async function loadMore(): Promise<void> {
+    if (projectId === undefined || data === null || !data.next_cursor) {
+      return;
+    }
+    setLoadingMore(true);
+    try {
+      const next = await listReviewInbox(projectId, { after: data.next_cursor });
+      setData((previous) => {
+        if (previous === null) return next;
+        // 앞 항목이 검토로 빠지면 그룹 키가 커져 다시 올 수 있다 — id 로 거른다.
+        const known = new Set(previous.items.map((item) => item.candidate_id));
+        return {
+          ...next,
+          items: [
+            ...previous.items,
+            ...next.items.filter((item) => !known.has(item.candidate_id)),
+          ],
+        };
+      });
+      setError(null);
+    } catch (err: unknown) {
+      setError(describeApiError(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   /**
    * Follow a submitted group approval until the worker finishes it. The first
@@ -569,6 +608,7 @@ export function ReviewInbox() {
   }
 
   const entries = data === null ? [] : buildEntries(data.items);
+  shownEntries.current = entries.length;
 
   return (
     <section className="workspace-page page-enter">
@@ -624,6 +664,21 @@ export function ReviewInbox() {
                 ),
               )}
             </ul>
+          )}
+          {data.next_cursor && (
+            <div className="row-actions">
+              <p className="status-copy">
+                {entries.length} / {data.total_entries}개 표시
+              </p>
+              <button
+                type="button"
+                className="ghost"
+                disabled={loadingMore}
+                onClick={() => void loadMore()}
+              >
+                {loadingMore ? "불러오는 중…" : "더 보기"}
+              </button>
+            </div>
           )}
 
           <h2 className="section-title">게이트 지적</h2>

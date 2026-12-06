@@ -17,7 +17,7 @@ byte-동일이다.
 
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from services.application.app.analysis.apply import MemoryApplyError, MissingMatchedMemory
@@ -44,6 +44,8 @@ from services.application.app.analysis.models import (
 )
 from services.application.app.analysis.reconciliation import ReconciliationAction
 from services.application.app.analysis.review_inbox import (
+    REVIEW_INBOX_PAGE_DEFAULT,
+    REVIEW_INBOX_PAGE_MAX,
     ReviewInboxNotFound,
     candidate_affordances,
     conflict_affordances,
@@ -878,21 +880,50 @@ def register_analysis(
     @app.get("/projects/{project_id}/analysis/review-inbox",
              responses=_owned(_ERRORS_404),
              dependencies=_REQUIRE_PROJECT_OWNER)
-    async def list_review_inbox(project_id: str) -> dict[str, object]:
+    async def list_review_inbox(
+        project_id: str,
+        limit: int = Query(
+            REVIEW_INBOX_PAGE_DEFAULT, ge=1, le=REVIEW_INBOX_PAGE_MAX,
+            description="항목(그룹 하나 또는 후보 하나) 수",
+        ),
+        after: str | None = Query(
+            None, description="이전 응답의 next_cursor",
+        ),
+    ) -> dict[str, object]:
+        try:
+            _require_project_exists(project_id)
+        except NotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        page = review_inbox.list_page(
+            project_id=project_id, limit=limit, after=after,
+        )
+        return {
+            "project_id": project_id,
+            "items": [
+                _review_inbox_payload(item, include_detail=False)
+                for item in page.items
+            ],
+            "next_cursor": page.next_cursor,
+            "total_entries": page.total_entries,
+            "gate_findings": [
+                _gate_finding_payload(finding)
+                for finding in gate_findings.list_open(project_id)
+            ],
+        }
+
+    # /{candidate_id} 보다 먼저 등록한다 — 아니면 "summary" 가 후보 id 로 잡힌다.
+    @app.get("/projects/{project_id}/analysis/review-inbox/summary",
+             responses=_owned(_ERRORS_404),
+             dependencies=_REQUIRE_PROJECT_OWNER)
+    async def review_inbox_summary(project_id: str) -> dict[str, object]:
         try:
             _require_project_exists(project_id)
         except NotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {
             "project_id": project_id,
-            "items": [
-                _review_inbox_payload(item, include_detail=False)
-                for item in review_inbox.list_items(project_id=project_id)
-            ],
-            "gate_findings": [
-                _gate_finding_payload(finding)
-                for finding in gate_findings.list_open(project_id)
-            ],
+            "candidate_count": review_inbox.count(project_id=project_id),
+            "gate_finding_count": len(gate_findings.list_open(project_id)),
         }
 
     @app.get("/projects/{project_id}/analysis/review-inbox/{candidate_id}",

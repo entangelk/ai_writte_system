@@ -41,7 +41,7 @@ describe("ProjectOverview", () => {
         { id: "p1", name: "겨울 이야기", archived: false },
         { brief: null },
         { memory: [] },
-        { project_id: "p1", items: [], gate_findings: [] },
+        { project_id: "p1", candidate_count: 0, gate_finding_count: 0 },
       );
 
       renderOverview();
@@ -67,7 +67,7 @@ describe("ProjectOverview", () => {
       { id: "p1", name: "겨울 이야기", archived: false },
       { brief: null },
       { memory: [] },
-      { project_id: "p1", items: [], gate_findings: [] },
+      { project_id: "p1", candidate_count: 0, gate_finding_count: 0 },
       {
         brief: {
           id: "pb1",
@@ -137,13 +137,18 @@ describe("ProjectOverview", () => {
           { id: "m2", memory_type: "event_observation", status: "candidate", payload: { event: "숨은 후보" }, version: 1 },
         ],
       },
-      { project_id: "p1", items: [{ candidate_id: "c1" }], gate_findings: [{ id: "g1" }] },
+      // 개요는 검토함 목록이 아니라 개수만 읽는다(SoT v1.9.9).
+      { project_id: "p1", candidate_count: 1, gate_finding_count: 1 },
     );
 
     renderOverview();
 
     expect(await screen.findByText("민아")).toBeInTheDocument();
     expect(screen.queryByText("숨은 후보")).not.toBeInTheDocument();
+    // 개요는 검토함 목록 전체가 아니라 개수 API 를 부른다.
+    expect(
+      vi.mocked(fetch).mock.calls.map((call) => String(call[0])),
+    ).toContain("/api/projects/p1/analysis/review-inbox/summary");
     expect(screen.getByRole("link", { name: "검토 전 2개 →" })).toHaveAttribute(
       "href",
       "/projects/p1/review",
@@ -163,7 +168,7 @@ describe("ProjectOverview", () => {
       { id: "p1", name: "겨울 이야기", archived: false },
       { brief: current },
       { memory: [] },
-      { project_id: "p1", items: [], gate_findings: [] },
+      { project_id: "p1", candidate_count: 0, gate_finding_count: 0 },
       {
         brief: { ...current, id: "pb2", version_number: 2, premise: null },
         idempotent_replay: false,
@@ -192,7 +197,7 @@ describe("ProjectOverview", () => {
       { id: "p1", name: "보관 작품", archived: true },
       { brief: { id: "pb1", project_id: "p1", version_number: 1, premise: "남은 전제", genre: null, tone: null, pov: null, constraints: [], style_rules: [], preferred_patterns: [], forbidden_patterns: [], style_examples: [] } },
       { memory: [] },
-      { project_id: "p1", items: [], gate_findings: [] },
+      { project_id: "p1", candidate_count: 0, gate_finding_count: 0 },
     );
     renderOverview();
     expect(await screen.findByText("남은 전제")).toBeInTheDocument();

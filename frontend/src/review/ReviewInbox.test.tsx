@@ -813,3 +813,85 @@ describe("ReviewInbox — 정체성 그룹", () => {
     expect(link).toHaveAttribute("href", "/projects/p1/settings?tab=memory");
   });
 });
+
+describe("ReviewInbox — 페이지 나누기(SoT v1.9.9)", () => {
+  function lone(id: string, name: string) {
+    return {
+      candidate_id: id,
+      job_id: "j1",
+      candidate_type: "character_observation",
+      status: "needs_review",
+      confidence: 0.8,
+      provenance: "ai_inferred",
+      conflict_count: 0,
+      payload: { name, observation: "관찰" },
+      actions: CANDIDATE_ACTIONS,
+    };
+  }
+
+  it("shows no 더 보기 on the last page", async () => {
+    mockFetch({ body: inboxBody({ next_cursor: null, total_entries: 1 }) });
+    renderInbox();
+    expect(await screen.findByText("서윤")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
+  });
+
+  it("appends the next page by cursor and drops ids it already shows", async () => {
+    const fetchMock = mockFetch(
+      { body: inboxBody({
+        items: [lone("c1", "가람"), lone("c2", "나래")],
+        next_cursor: "c2", total_entries: 3,
+      }) },
+      // c2 가 다시 오는 경우(앞 그룹 키가 커진 경우)를 흉내 낸다.
+      { body: inboxBody({
+        items: [lone("c2", "나래"), lone("c3", "다솜")],
+        next_cursor: null, total_entries: 3,
+      }) },
+    );
+    renderInbox();
+    expect(await screen.findByText("2 / 3개 표시")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
+
+    expect(await screen.findByText("다솜")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      "/api/projects/p1/analysis/review-inbox?after=c2",
+    );
+    expect(screen.getAllByText("나래")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
+  });
+
+  it("re-reads as many entries as are shown after an action", async () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      lone(`c${String(i).padStart(3, "0")}`, `인물${i}`),
+    );
+    const fetchMock = mockFetch(
+      { body: inboxBody({
+        items: many.slice(0, 50), next_cursor: "c049", total_entries: 60,
+        gate_findings: [],
+      }) },
+      { body: inboxBody({
+        items: many.slice(50), next_cursor: null, total_entries: 60,
+        gate_findings: [],
+      }) },
+      { body: { candidate_id: "c000", status: "confirmed", memory_id: "m1", idempotent_replay: false } },
+      { body: inboxBody({
+        items: many.slice(1), next_cursor: null, total_entries: 59,
+        gate_findings: [],
+      }) },
+    );
+    renderInbox();
+    await screen.findByText("50 / 60개 표시");
+    await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
+    await screen.findByText("인물59");
+
+    await userEvent.click(screen.getAllByRole("button", { name: "승인" })[0]);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    // 펼친 60개가 첫 페이지(50)로 접히지 않게 그만큼 다시 읽는다.
+    expect(fetchMock.mock.calls[3][0]).toBe(
+      "/api/projects/p1/analysis/review-inbox?limit=60",
+    );
+  });
+});
+

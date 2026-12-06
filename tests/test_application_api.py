@@ -2678,6 +2678,7 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
         ("/projects/{project_id}/analysis/review-queue/{entry_id}/reconcile",
          "post"): {"401", "403", "404", "409", "503"},
         ("/projects/{project_id}/analysis/review-inbox", "get"): {"401", "403", "404", "503"},
+        ("/projects/{project_id}/analysis/review-inbox/summary", "get"): {"401", "403", "404", "503"},
         ("/projects/{project_id}/analysis/review-inbox/{candidate_id}", "get"):
             {"401", "403", "404", "503"},
         # 정체성 그룹 Slice 4(2026-09-04): 그룹 거절 배치 판단. member 상태는
@@ -2718,7 +2719,8 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
                 if code not in ("200", "202", "204", "422")}
 
     def test_declared_error_statuses_match_the_lock_list(self):
-        self.assertEqual(len(self.EXPECTED), 26)  # 2026-12-04: GET …/run
+        # 2026-12-04: GET …/run · 2026-12-06: GET …/review-inbox/summary
+        self.assertEqual(len(self.EXPECTED), 27)
         for (path, method), expected in self.EXPECTED.items():
             with self.subTest(path=path, method=method):
                 self.assertEqual(self._declared(path, method), expected)
