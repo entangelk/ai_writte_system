@@ -52,6 +52,7 @@ export const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   // 정체성 그룹 승인(2026-09-04, Slice 5) — Slice 4 A안이 승인의 기록 모양에도 묶는다.
   identity_group_approved: "정체성 그룹 승인",
   identity_group_name_corrected: "정체성 그룹 이름 교정",
+  candidate_homonym_tagged: "동명이인 태그",
   // 정본 기억 수동 수정(2026-10-06) — 검토함 없이 사람이 직접 고친 canonical 버전.
   canonical_memory_edited: "정본 기억 수정",
   // 정본 기억 병합(같은 날) — 갈라진 같은 인물 canonical 둘을 하나로 통합.

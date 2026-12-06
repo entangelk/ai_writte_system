@@ -102,14 +102,17 @@ class ActivityActionClassificationTest(unittest.TestCase):
         정본 기억 수동 수정(2026-10-06, 오너 결정 B안)이 `canonical_memory_edited`
         를 더해 **31** 이다(검토 결정 13). 같은 날 병합(A안)이
         `canonical_memory_merged` 를 더해 **32** 가 됐다(검토 결정 14).
+        동명이인 태그(2026-12-06, SoT v1.9.11)가 `candidate_homonym_tagged` 를
+        더해 **33** 이다(검토 결정 15) — 같은 모양의 그룹 이름 교정(v1.8.78)이
+        기록되는 선례를 따랐다.
 
         숫자를 셀에 적는 이유는 범위가 **오너 결정**이기 때문이다. 넓히는 것은
         결정이지 리팩터링이 아니므로, 여기서 눈에 띄게 실패해야 한다.
         """
-        self.assertEqual(len(LOGGED_OPERATIONS), 32)
-        self.assertEqual(len(ACTIVITY_ACTIONS), 32)
+        self.assertEqual(len(LOGGED_OPERATIONS), 33)
+        self.assertEqual(len(ACTIVITY_ACTIONS), 33)
         self.assertEqual(
-            len({action.action for action in ACTIVITY_ACTIONS}), 32,
+            len({action.action for action in ACTIVITY_ACTIONS}), 33,
             "action 리터럴이 중복이다 — 조회 화면이 두 사건을 구분 못 한다",
         )
 
