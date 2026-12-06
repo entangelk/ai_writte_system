@@ -83,23 +83,15 @@ class MongoCandidateIdentityGroupRepository:
                  ("candidate_type", ASCENDING)],
                 name="candidate_identity_groups_by_project",
             )
-            # v1.9.10 검토함 창 스캔: 후보 → 멤버, 그룹 → 멤버, 후보 → relation
-            # (양 끝). unique 들은 candidate_type 이 둘째라 이 질의(타입 무관)를
-            # 못 받는다. candidate_type 은 계획 문장대로 꼬리에 둔다.
+            # v1.9.10 검토함 창 스캔: 후보 → 멤버, 후보 → relation(오른쪽 끝).
+            # unique 는 candidate_type 이 둘째라 그 뒤 키(group_id·left)는 타입
+            # 값마다 건너뛰며(seek) 받지만, 그다음 키(candidate_id·right)는
+            # 못 받는다 — 이 둘만 더한다(그룹 → 멤버·왼쪽 끝은 unique 로 충분,
+            # 실측 2026-12-06). candidate_type 은 계획 문장대로 꼬리에 둔다.
             self._members.create_index(
                 [("project_id", ASCENDING), ("candidate_id", ASCENDING),
                  ("candidate_type", ASCENDING)],
                 name="candidate_identity_group_members_by_candidate",
-            )
-            self._members.create_index(
-                [("project_id", ASCENDING), ("group_id", ASCENDING),
-                 ("candidate_type", ASCENDING)],
-                name="candidate_identity_group_members_by_group",
-            )
-            self._relations.create_index(
-                [("project_id", ASCENDING), ("left_candidate_id", ASCENDING),
-                 ("candidate_type", ASCENDING)],
-                name="candidate_identity_relations_by_left",
             )
             self._relations.create_index(
                 [("project_id", ASCENDING), ("right_candidate_id", ASCENDING),
