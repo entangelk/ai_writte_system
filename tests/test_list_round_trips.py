@@ -280,6 +280,11 @@ class InboxRoundTripTest(unittest.TestCase):
             ).status_code,
             404,
         )
+        # 개요의 개수(SoT v1.9.9)도 승격 후보를 세지 않는다 — 목록과 같은 population.
+        summary = client.get(
+            f"/projects/{pid}/analysis/review-inbox/summary"
+        ).json()
+        self.assertEqual(summary["candidate_count"], len(seeded))
         # 목록은 충돌 수, 단건은 충돌 상세 — 자기 정본을 싣는다(일괄 조회가
         # 짝을 바꾸면 실패).
         self.assertEqual(sum(item["conflict_count"] for item in listed), 2)
