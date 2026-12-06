@@ -143,6 +143,11 @@ class CandidateIdentityGroupRepository(Protocol):
         self, project_id: str, group_id: str
     ) -> tuple[CandidateIdentityGroupMember, ...]: ...
 
+    def list_project_members(
+        self, project_id: str
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        """프로젝트의 모든 그룹 멤버를 ``list_members`` 와 같은 순서로 한 번에."""
+
     def upsert_relation(self, relation: CandidateIdentityRelation) -> None: ...
 
     def get_relation(
@@ -223,6 +228,20 @@ class InMemoryCandidateIdentityGroupRepository:
                     for member in self._members.values()
                     if member.project_id == project_id
                     and member.group_id == group_id
+                ),
+                key=lambda member: (member.added_at, member.candidate_id),
+            )
+        )
+
+    def list_project_members(
+        self, project_id: str
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        return tuple(
+            sorted(
+                (
+                    member
+                    for member in self._members.values()
+                    if member.project_id == project_id
                 ),
                 key=lambda member: (member.added_at, member.candidate_id),
             )
@@ -426,6 +445,13 @@ class CandidateIdentityGroupService:
     ) -> tuple[CandidateIdentityGroupMember, ...]:
         self.get_group(project_id, group_id)
         return self._repo.list_members(project_id, group_id)
+
+    def list_project_members(
+        self, project_id: str
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        """모든 그룹의 멤버를 한 번에(v1.9.8) — 그룹마다 ``list_members`` 를
+        부르면 그룹 수의 두 배만큼 왕복한다(그룹 확인 + 멤버)."""
+        return self._repo.list_project_members(project_id)
 
     def record_relation(
         self,

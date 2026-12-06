@@ -111,6 +111,14 @@ class InMemoryMemoryRepository:
     ) -> str | None:
         return self._candidate_index.get((project_id, source_candidate_id))
 
+    def list_promoted_candidate_ids(
+        self, project_id: str, source_candidate_ids: tuple[str, ...]
+    ) -> frozenset[str]:
+        return frozenset(
+            candidate_id for candidate_id in source_candidate_ids
+            if (project_id, candidate_id) in self._candidate_index
+        )
+
     def put_memory(self, entry: MemoryEntry) -> None:
         key = (entry.project_id, entry.source_candidate_id)
         if key in self._candidate_index:
@@ -191,6 +199,12 @@ class MemoryService:
             self._repo.find_memory_by_candidate(project_id, candidate_id)
             is not None
         )
+
+    def promoted_candidate_ids(
+        self, project_id: str, candidate_ids: tuple[str, ...]
+    ) -> frozenset[str]:
+        """``is_candidate_promoted`` 의 일괄판 — 저장소 왕복 한 번(v1.9.8)."""
+        return self._repo.list_promoted_candidate_ids(project_id, candidate_ids)
 
     def memory_for_candidate(
         self, *, project_id: str, candidate_id: str

@@ -159,6 +159,14 @@ class MongoCandidateIdentityGroupRepository:
         ).sort([("added_at", ASCENDING), ("candidate_id", ASCENDING)])
         return tuple(_to_member(doc) for doc in cursor)
 
+    def list_project_members(
+        self, project_id: str
+    ) -> tuple[CandidateIdentityGroupMember, ...]:
+        cursor = self._members.find({"project_id": project_id}).sort(
+            [("added_at", ASCENDING), ("candidate_id", ASCENDING)]
+        )
+        return tuple(_to_member(doc) for doc in cursor)
+
     def upsert_relation(self, relation: CandidateIdentityRelation) -> None:
         self._relations.replace_one(
             _relation_filter(

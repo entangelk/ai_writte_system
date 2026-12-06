@@ -91,6 +91,22 @@ class MongoMemoryRepository:
         )
         return doc["_id"] if doc else None
 
+    def list_promoted_candidate_ids(
+        self, project_id: str, source_candidate_ids: tuple[str, ...]
+    ) -> frozenset[str]:
+        if not source_candidate_ids:
+            return frozenset()
+        # uniq_memory_candidate_promotion(project_id, source_candidate_id) — 인덱스만
+        # 읽고 끝나게 그 두 필드만 돌려받는다.
+        cursor = self._memories.find(
+            {
+                "project_id": project_id,
+                "source_candidate_id": {"$in": list(source_candidate_ids)},
+            },
+            {"_id": 0, "source_candidate_id": 1},
+        )
+        return frozenset(doc["source_candidate_id"] for doc in cursor)
+
     def put_memory(self, entry: MemoryEntry) -> None:
         try:
             self._memories.insert_one(_memory_doc(entry))

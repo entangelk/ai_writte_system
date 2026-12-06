@@ -8,6 +8,11 @@
 - under-strict: 원고별 조회가 다시 생기면 원고 2개와 6개의 호출 수가 달라져 실패.
 - over-strict: 일괄 조회로 바꾸며 최신 버전·분석 상태를 잘못 짝지으면(버전 없는
   원고, 버전이 둘인 원고, job 없는 버전) 내용 셀이 실패.
+
+검토함도 같다(600화 복제본에서 목록·단건 모두 ~3초): 후보마다 승격 여부, 그룹마다
+그룹·멤버 조회를 하던 것을 일괄로 바꿨다. 그룹 요약의 판단 규칙은
+``test_review_inbox_identity_groups.py`` 가 잠근다 — 여기서는 왕복 수와, 승격된
+후보가 검토함에서 빠지는 것만 본다.
 """
 from __future__ import annotations
 
@@ -20,12 +25,36 @@ from services.application.app.analysis.service import (
     AnalysisService,
     InMemoryAnalysisRepository,
 )
+from services.application.app.analysis.identity_groups import (
+    CandidateIdentityGroupService,
+    InMemoryCandidateIdentityGroupRepository,
+)
+from services.application.app.analysis.review_queue import (
+    InMemoryReviewQueueRepository,
+    ReviewQueueService,
+)
 from services.application.app.core_sot.service import (
     CoreSotService,
     InMemoryCoreSotRepository,
 )
+from services.application.app.indexing.service import (
+    IndexSyncOutboxService,
+    InMemoryIndexSyncRepository,
+)
 from services.application.app.main import create_app
+from services.application.app.memory.models import PromotionMode
+from services.application.app.memory.service import (
+    InMemoryMemoryRepository,
+    MemoryService,
+)
 from tests.auth_support import authenticate
+from tests.test_review_inbox_identity_groups import (
+    TestClient as _InboxClient,
+    _FixedClock,
+    _open_group,
+    _same_relation,
+    _seed_candidate,
+)
 
 
 class _Counting:
@@ -156,6 +185,91 @@ class ListRoundTripTest(unittest.TestCase):
         for draft_id in drafts:
             single = client.get(f"/projects/{pid}/drafts/{draft_id}").json()
             self.assertEqual(single, listed[draft_id])
+
+
+class InboxRoundTripTest(unittest.TestCase):
+    def _inbox(self, groups_count: int):
+        self.repos = {
+            "analysis": _Counting(InMemoryAnalysisRepository()),
+            "memory": _Counting(InMemoryMemoryRepository()),
+            "groups": _Counting(InMemoryCandidateIdentityGroupRepository()),
+            "queue": _Counting(InMemoryReviewQueueRepository()),
+        }
+        analysis = AnalysisService(self.repos["analysis"])
+        memory = MemoryService(self.repos["memory"])
+        clock = _FixedClock()
+        groups = CandidateIdentityGroupService(self.repos["groups"], clock=clock)
+        app = create_app(
+            service=CoreSotService(InMemoryCoreSotRepository()),
+            analysis_service=analysis, memory_service=memory,
+            index_sync_outbox=IndexSyncOutboxService(InMemoryIndexSyncRepository()),
+            review_queue_service=ReviewQueueService(self.repos["queue"]),
+            identity_group_service=groups,
+        )
+        client = _InboxClient(app)
+        pid = client.post("/projects", json={"name": "Novel"}).json()["id"]
+        seeded = []
+        for index in range(groups_count):
+            pair = [
+                _seed_candidate(
+                    analysis, project_id=pid, logical_key=f"g{index}-{side}",
+                    payload={"name": f"인물{index}", "observation": side},
+                )
+                for side in ("a", "b")
+            ]
+            _open_group(groups, pid, *pair)
+            clock.advance()
+            _same_relation(groups, pid, pair[0], pair[1], f"근거 {index}")
+            seeded.extend(pair)
+        promoted = _seed_candidate(
+            analysis, project_id=pid, logical_key="promoted",
+            payload={"name": "승격", "observation": "정본"},
+        )
+        memory.promote_candidate(
+            project_id=pid, candidate=promoted, mode=PromotionMode.MANUAL,
+        )
+        return client, pid, seeded, promoted
+
+    def _calls(self, groups_count: int, detail: bool) -> Counter[str]:
+        client, pid, seeded, _promoted = self._inbox(groups_count)
+        for repo in self.repos.values():
+            repo.calls.clear()
+        path = f"/projects/{pid}/analysis/review-inbox"
+        if detail:
+            path += f"/{seeded[0].id}"
+        response = client.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        total: Counter[str] = Counter()
+        for name, repo in self.repos.items():
+            total.update({f"{name}.{k}": v for k, v in repo.calls.items()})
+        return total
+
+    def test_inbox_list_round_trips_do_not_grow_with_items(self) -> None:
+        self.assertEqual(self._calls(2, detail=False), self._calls(5, detail=False))
+
+    def test_inbox_detail_round_trips_do_not_grow_with_items(self) -> None:
+        self.assertEqual(self._calls(2, detail=True), self._calls(5, detail=True))
+
+    def test_promoted_candidate_leaves_list_and_detail(self) -> None:
+        client, pid, seeded, promoted = self._inbox(2)
+        listed = client.get(f"/projects/{pid}/analysis/review-inbox").json()["items"]
+        self.assertEqual(
+            sorted(item["candidate_id"] for item in listed),
+            sorted(candidate.id for candidate in seeded),
+        )
+        self.assertEqual(
+            client.get(
+                f"/projects/{pid}/analysis/review-inbox/{promoted.id}"
+            ).status_code,
+            404,
+        )
+        # 단건은 목록 항목과 같은 그룹 요약을 싣는다.
+        detail = client.get(
+            f"/projects/{pid}/analysis/review-inbox/{seeded[1].id}"
+        ).json()
+        listed_item = next(i for i in listed if i["candidate_id"] == seeded[1].id)
+        self.assertIsNotNone(listed_item["identity_group"])
+        self.assertEqual(detail["identity_group"], listed_item["identity_group"])
 
 
 if __name__ == "__main__":

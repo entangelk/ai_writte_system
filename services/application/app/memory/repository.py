@@ -24,6 +24,11 @@ class MemoryRepository(Protocol):
         self, project_id: str, source_candidate_id: str
     ) -> str | None: ...
 
+    def list_promoted_candidate_ids(
+        self, project_id: str, source_candidate_ids: tuple[str, ...]
+    ) -> frozenset[str]:
+        """주어진 후보 중 정본으로 승격된 것 — 검토함이 후보마다 왕복하지 않게."""
+
     def put_memory(self, entry: MemoryEntry) -> None: ...
 
     def update_memory(self, entry: MemoryEntry) -> None: ...

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from services.application.app.analysis.identity_groups import (
-    CandidateIdentityGroupService, CandidateIdentityRelation,
+    CandidateIdentityGroup, CandidateIdentityGroupService, CandidateIdentityRelation,
     IdentityGroupStatus, IdentityRelationVerdict,
 )
 from services.application.app.analysis.models import (
@@ -82,14 +82,23 @@ class ReviewInboxService:
         self._queue = review_queue
         self._identity = identity_groups
 
-    def list_items(self, *, project_id: str) -> tuple[ReviewInboxItem, ...]:
+    def _visible_candidates(
+        self, project_id: str
+    ) -> tuple[AnalysisCandidate, ...]:
+        """검토함 population: needs_review 이고 승격되지 않은 후보. 승격 여부는
+        한 번에 묻는다 — 후보마다 물으면 검토함 크기만큼 왕복한다(v1.9.8)."""
         candidates = self._analysis.list_needs_review_candidates(
             project_id=project_id
         )
-        candidates = tuple(
-            candidate for candidate in candidates
-            if not self._memory.is_candidate_promoted(project_id, candidate.id)
+        promoted = self._memory.promoted_candidate_ids(
+            project_id, tuple(candidate.id for candidate in candidates)
         )
+        return tuple(
+            candidate for candidate in candidates if candidate.id not in promoted
+        )
+
+    def list_items(self, *, project_id: str) -> tuple[ReviewInboxItem, ...]:
+        candidates = self._visible_candidates(project_id)
         open_by_candidate: dict[str, list[ReviewQueueEntry]] = {}
         for entry in self._queue.list_open(project_id):
             open_by_candidate.setdefault(entry.candidate_id, []).append(entry)
@@ -104,10 +113,24 @@ class ReviewInboxService:
         )
 
     def get_item(self, *, project_id: str, candidate_id: str) -> ReviewInboxItem:
-        for item in self.list_items(project_id=project_id):
-            if item.candidate.id == candidate_id:
-                return item
-        raise ReviewInboxNotFound("review inbox candidate not found")
+        # 목록과 같은 population·그룹 요약을 쓰되, 충돌 상세(정본 조회)는 이
+        # 후보 것만 만든다 — 종전에는 목록 전체를 만든 뒤 하나를 골랐다.
+        candidates = self._visible_candidates(project_id)
+        candidate = next(
+            (value for value in candidates if value.id == candidate_id), None
+        )
+        if candidate is None:
+            raise ReviewInboxNotFound("review inbox candidate not found")
+        entries = [
+            entry for entry in self._queue.list_open(project_id)
+            if entry.candidate_id == candidate_id
+        ]
+        return self._item(
+            project_id, candidate, entries,
+            identity_group=self._identity_summaries(
+                project_id, candidates
+            ).get(candidate_id),
+        )
 
     def _identity_summaries(
         self, project_id: str, candidates: tuple[AnalysisCandidate, ...]
@@ -139,44 +162,62 @@ class ReviewInboxService:
             ),
             key=lambda group: (group.created_at, group.group_id),
         )
-        summaries: dict[str, IdentityGroupSummary] = {}
-        for group in groups:
-            roster = tuple(sorted(
-                member.candidate_id
-                for member in self._identity.list_members(
-                    project_id, group.group_id
+        # 멤버는 프로젝트 단위로 한 번에 읽는다 — 그룹마다 읽으면 그룹 수의
+        # 두 배만큼 왕복한다(v1.9.8).
+        visible_members: dict[str, list[str]] = {}
+        for member in self._identity.list_project_members(project_id):
+            if member.candidate_id in visible:
+                visible_members.setdefault(member.group_id, []).append(
+                    member.candidate_id
                 )
-                if member.candidate_id in visible
-            ))
+        rosters: dict[str, tuple[str, ...]] = {}
+        groups_of: dict[str, list[CandidateIdentityGroup]] = {}
+        for group in groups:
+            roster = tuple(sorted(visible_members.get(group.group_id, ())))
             if len(roster) < 2:
                 # 검토함에서 가시 멤버가 하나뿐인 그룹은 묶을 것이 없다.
                 continue
-            roster_set = set(roster)
-            latest_same: dict[str, CandidateIdentityRelation] = {}
-            for relation in relations:
+            rosters[group.group_id] = roster
+            for candidate_id in roster:
+                groups_of.setdefault(candidate_id, []).append(group)
+        # relation 을 한 번만 돈다 — 종전에는 그룹마다 전체 relation 을 다시
+        # 돌아 그룹 수 × relation 수였다. 판단 규칙은 그대로다: 같은 타입,
+        # SAME, 두 끝이 모두 그 그룹의 현재 roster.
+        latest_same: dict[str, dict[str, CandidateIdentityRelation]] = {}
+        for relation in relations:
+            if relation.verdict is not IdentityRelationVerdict.SAME:
+                continue
+            left = ancestor_to_visible.get(relation.left_candidate_id)
+            right = ancestor_to_visible.get(relation.right_candidate_id)
+            if left is None or right is None or left == right:
+                continue
+            for group in groups_of.get(left, ()):
                 if relation.candidate_type is not group.candidate_type:
                     continue
-                if relation.verdict is not IdentityRelationVerdict.SAME:
-                    continue
-                left = ancestor_to_visible.get(relation.left_candidate_id)
-                right = ancestor_to_visible.get(relation.right_candidate_id)
-                if left not in roster_set or right not in roster_set or left == right:
+                if right not in rosters[group.group_id]:
                     continue
                 # relation.group_id는 보지 않는다(기록 시점 값 — 표시 전용).
                 # 소속·근거 선택의 정본은 현재 roster의 pair 멤버십이다.
                 order = (relation.created_at, relation.left_candidate_id,
                          relation.right_candidate_id)
+                per_group = latest_same.setdefault(group.group_id, {})
                 for candidate_id in (left, right):
-                    current = latest_same.get(candidate_id)
+                    current = per_group.get(candidate_id)
                     if current is None or order > (
                         current.created_at, current.left_candidate_id,
                         current.right_candidate_id,
                     ):
-                        latest_same[candidate_id] = relation
+                        per_group[candidate_id] = relation
+        summaries: dict[str, IdentityGroupSummary] = {}
+        for group in groups:
+            roster = rosters.get(group.group_id)
+            if roster is None:
+                continue
+            group_latest = latest_same.get(group.group_id, {})
             for candidate_id in roster:
                 if candidate_id in summaries:
                     continue
-                rationale = latest_same.get(candidate_id)
+                rationale = group_latest.get(candidate_id)
                 summaries[candidate_id] = IdentityGroupSummary(
                     group_id=group.group_id,
                     status=group.status,

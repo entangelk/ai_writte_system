@@ -56,7 +56,9 @@ _MONGO_URI = os.environ.get(
 TARGET = "project-target"
 TARGET_DOCS = 3
 FOREIGN_DOCS = 40
-_UNIQUE_FIELDS = ("idempotency_key", "task_id", "logical_key", "source_candidate_id")
+_UNIQUE_FIELDS = (
+    "idempotency_key", "task_id", "logical_key", "source_candidate_id", "candidate_id",
+)
 
 
 def _probe_mongo() -> bool:
@@ -129,7 +131,9 @@ class ProjectListQueryPlanTest(unittest.TestCase):
                 doc.setdefault(field, doc["_id"])
         self.db[collection].insert_many(docs)
 
-    def _assert_scoped(self, collection: str, call) -> None:
+    def _assert_scoped(
+        self, collection: str, call, *, allow_project_sort: bool = False
+    ) -> None:
         self.recorder.finds.clear()
         try:
             call()
@@ -146,12 +150,18 @@ class ProjectListQueryPlanTest(unittest.TestCase):
         stats = explain["executionStats"]
         stages = _stages(explain["queryPlanner"]["winningPlan"])
         self.assertEqual(stats["nReturned"], TARGET_DOCS, command)
-        self.assertEqual(
+        # 인덱스만 읽고 끝나는(covered) 질의는 문서를 0건 읽는다 — "넘지 않는다".
+        self.assertLessEqual(
             stats["totalDocsExamined"], stats["nReturned"],
             f"{collection} reads other projects' documents: {stages}",
         )
+        self.assertLessEqual(
+            stats["totalKeysExamined"], stats["nReturned"] + 1,
+            f"{collection} walks other projects' index keys: {stages}",
+        )
         self.assertNotIn("COLLSCAN", stages)
-        self.assertNotIn("SORT", stages, f"{collection} sorts in memory")
+        if not allow_project_sort:
+            self.assertNotIn("SORT", stages, f"{collection} sorts in memory")
 
     def test_core_sot_lists(self) -> None:
         repo = MongoCoreSotRepository(
@@ -202,6 +212,27 @@ class ProjectListQueryPlanTest(unittest.TestCase):
         self._assert_scoped(
             "analysis_jobs",
             lambda: repo.list_jobs_for_snapshots(TARGET, ("snapshot-target",)),
+        )
+
+    def test_promoted_ids_for_many_candidates(self) -> None:
+        repo = MongoMemoryRepository(self.client, db_name=self.db_name)
+        self._seed("memory_entries", "project_id", TARGET)
+        self._assert_scoped(
+            "memory_entries",
+            lambda: repo.list_promoted_candidate_ids(TARGET, ("t0", "t1", "t2")),
+        )
+
+    def test_project_members(self) -> None:
+        repo = MongoCandidateIdentityGroupRepository(
+            self.client, db_name=self.db_name
+        )
+        self._seed("candidate_identity_group_members", "project_id", TARGET,
+                   candidate_type="character_observation", group_id="g")
+        # 정렬(added_at)은 한 프로젝트의 멤버 안에서만 한다 — 남의 문서는 안 읽는다.
+        self._assert_scoped(
+            "candidate_identity_group_members",
+            lambda: repo.list_project_members(TARGET),
+            allow_project_sort=True,
         )
 
     def test_identity_groups(self) -> None:
