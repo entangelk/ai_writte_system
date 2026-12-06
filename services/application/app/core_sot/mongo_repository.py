@@ -660,6 +660,17 @@ class MongoCoreSotRepository:
         )
         return tuple(_to_version(doc) for doc in cursor)
 
+    def list_versions_for_drafts(
+        self, project_id: str, draft_ids: tuple[str, ...]
+    ) -> tuple[DraftVersion, ...]:
+        if not draft_ids:
+            return ()
+        # uniq_save_request(project_id, draft_id, …) 의 앞 두 축을 쓴다.
+        cursor = self._versions.find(
+            {"project_id": project_id, "draft_id": {"$in": list(draft_ids)}}
+        )
+        return tuple(_to_version(doc) for doc in cursor)
+
     def find_save_request(
         self, project_id: str, draft_id: str, idempotency_key: str
     ) -> str | None:

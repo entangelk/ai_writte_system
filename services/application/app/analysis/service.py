@@ -169,6 +169,15 @@ class InMemoryAnalysisRepository:
     ) -> str | None:
         return self._job_request_index.get((project_id, snapshot_id, idempotency_key))
 
+    def list_jobs_for_snapshots(
+        self, project_id: str, snapshot_ids: tuple[str, ...]
+    ) -> tuple[AnalysisJob, ...]:
+        wanted = set(snapshot_ids)
+        return tuple(
+            job for job in self.jobs.values()
+            if job.project_id == project_id and job.snapshot_id in wanted
+        )
+
     def put_job(self, job: AnalysisJob) -> None:
         self.jobs[job.id] = job
         self._job_request_index[
@@ -922,6 +931,21 @@ class AnalysisService:
     ) -> AnalysisJob | None:
         job_id = self._repo.find_job_request(project_id, snapshot_id, idempotency_key)
         return self._repo.get_job(job_id) if job_id is not None else None
+
+    def get_job_requests(
+        self, *, project_id: str, requests: tuple[tuple[str, str], ...],
+    ) -> dict[tuple[str, str], AnalysisJob]:
+        """``get_job_request`` 의 일괄판: (snapshot_id, idempotency_key) → job.
+        없는 요청은 빠진다. 저장소 왕복 한 번(v1.9.8)."""
+        wanted = set(requests)
+        if not wanted:
+            return {}
+        snapshot_ids = tuple(sorted({snapshot_id for snapshot_id, _ in wanted}))
+        return {
+            (job.snapshot_id, job.idempotency_key): job
+            for job in self._repo.list_jobs_for_snapshots(project_id, snapshot_ids)
+            if (job.snapshot_id, job.idempotency_key) in wanted
+        }
 
     def _require_task(self, project_id: str, task_id: str) -> AnalysisTask:
         task = self._repo.get_task(task_id)

@@ -36,6 +36,11 @@ class AnalysisRepository(Protocol):
         self, project_id: str, snapshot_id: str, idempotency_key: str
     ) -> str | None: ...
 
+    def list_jobs_for_snapshots(
+        self, project_id: str, snapshot_ids: tuple[str, ...]
+    ) -> tuple[AnalysisJob, ...]:
+        """스냅샷 여러 개의 job 을 한 번에 — 원고 목록이 원고마다 왕복하지 않게."""
+
     def put_job(self, job: AnalysisJob) -> None: ...
 
     def update_job(self, job: AnalysisJob) -> None: ...

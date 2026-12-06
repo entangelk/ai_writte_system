@@ -178,6 +178,17 @@ class MongoAnalysisRepository:
         )
         return doc["_id"] if doc else None
 
+    def list_jobs_for_snapshots(
+        self, project_id: str, snapshot_ids: tuple[str, ...]
+    ) -> tuple[AnalysisJob, ...]:
+        if not snapshot_ids:
+            return ()
+        # uniq_analysis_job_request(project_id, snapshot_id, …) 의 앞 두 축.
+        cursor = self._jobs.find(
+            {"project_id": project_id, "snapshot_id": {"$in": list(snapshot_ids)}}
+        )
+        return tuple(_to_job(doc) for doc in cursor)
+
     def put_job(self, job: AnalysisJob) -> None:
         self._jobs.insert_one(_job_doc(job))
 

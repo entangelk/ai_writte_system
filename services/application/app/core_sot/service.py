@@ -246,6 +246,16 @@ class InMemoryCoreSotRepository:
             for vid in self._version_ids_by_draft.get(draft_id, ())
         )
 
+    def list_versions_for_drafts(
+        self, project_id: str, draft_ids: tuple[str, ...]
+    ) -> tuple[DraftVersion, ...]:
+        return tuple(
+            version
+            for draft_id in draft_ids
+            for version in self.list_versions(draft_id)
+            if version.project_id == project_id
+        )
+
     def get_project(self, project_id: str) -> Project | None:
         return self.projects.get(project_id)
 
@@ -869,6 +879,25 @@ class CoreSotService:
         self._require_ordered_chapters(chapters)
         return chapters
 
+    def list_scenes_by_chapter(
+        self, *, project_id: str, chapter_ids: tuple[str, ...]
+    ) -> dict[str, tuple[Draft, ...]]:
+        """장 여러 개의 장면을 원고 목록 한 번으로 — ``list_scenes`` 를 장마다
+        부르면 장 수만큼 프로젝트 원고 전체를 다시 읽는다(v1.9.8). 장 id 는
+        같은 프로젝트의 ``list_chapters`` 결과에서 온다고 본다."""
+        self._require_project(project_id)
+        by_chapter: dict[str, list[Draft]] = {cid: [] for cid in chapter_ids}
+        for draft in self._repo.list_drafts(project_id):
+            if draft.chapter_id in by_chapter:
+                by_chapter[draft.chapter_id].append(draft)
+        result: dict[str, tuple[Draft, ...]] = {}
+        for chapter_id, scenes in by_chapter.items():
+            self._require_ordered_scenes(tuple(scenes), chapter_id=chapter_id)
+            result[chapter_id] = tuple(
+                sorted(scenes, key=lambda draft: draft.position)
+            )
+        return result
+
     def list_scenes(
         self, *, project_id: str, chapter_id: str
     ) -> tuple[Draft, ...]:
@@ -981,6 +1010,19 @@ class CoreSotService:
         self._require_project(project_id)
         self._require_draft(project_id, draft_id)
         return self._repo.list_versions(draft_id)
+
+    def latest_draft_versions(
+        self, *, project_id: str, draft_ids: tuple[str, ...]
+    ) -> dict[str, DraftVersion]:
+        """원고별 최신 버전(버전이 없는 원고는 빠진다). 목록 응답용 일괄 조회 —
+        원고 수와 무관하게 저장소 왕복 한 번이다(v1.9.8)."""
+        self._require_project(project_id)
+        latest: dict[str, DraftVersion] = {}
+        for version in self._repo.list_versions_for_drafts(project_id, draft_ids):
+            current = latest.get(version.draft_id)
+            if current is None or version.version_number > current.version_number:
+                latest[version.draft_id] = version
+        return latest
 
     def get_draft_version(
         self, *, project_id: str, draft_id: str, version_id: str

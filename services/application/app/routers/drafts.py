@@ -72,15 +72,20 @@ def register_drafts(
     app, *, core_sot, sync_outbox, activity, writing_generation_jobs, writing_scratch,
     analysis=None, runner=None,
 ) -> None:
-    def _require_migrated_scene(draft) -> None:
+    def _project_chapter_ids(project_id: str) -> frozenset[str]:
         try:
-            chapter_ids = {
-                chapter.id for chapter in core_sot.list_chapters(
-                    project_id=draft.project_id
-                )
-            }
+            return frozenset(
+                chapter.id
+                for chapter in core_sot.list_chapters(project_id=project_id)
+            )
         except DraftOrderIntegrityError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    def _require_migrated_scene(
+        draft, chapter_ids: frozenset[str] | None = None
+    ) -> None:
+        if chapter_ids is None:
+            chapter_ids = _project_chapter_ids(draft.project_id)
         if (
             draft.chapter_id not in chapter_ids
             or draft.position is None
@@ -91,16 +96,36 @@ def register_drafts(
                 detail="scene hierarchy migration is required",
             )
 
-    def _draft_payload(draft) -> dict[str, object]:
-        _require_migrated_scene(draft)
-        versions = core_sot.list_draft_versions(
-            project_id=draft.project_id, draft_id=draft.id
+    def _latest_and_jobs(project_id: str, drafts) -> dict[str, tuple]:
+        """원고별 (최신 버전, 그 스냅샷의 분석 job). 목록이 원고 수만큼 왕복하지
+        않도록 버전·job 을 각각 한 번에 읽는다(v1.9.8)."""
+        latest = core_sot.latest_draft_versions(
+            project_id=project_id, draft_ids=tuple(draft.id for draft in drafts)
         )
-        latest = max(versions, key=lambda value: value.version_number, default=None)
-        job = None if latest is None or analysis is None else analysis.get_job_request(
-            project_id=draft.project_id, snapshot_id=latest.snapshot_id,
-            idempotency_key=f"analyze:{latest.snapshot_id}",
+        jobs = {} if analysis is None else analysis.get_job_requests(
+            project_id=project_id,
+            requests=tuple(
+                (version.snapshot_id, f"analyze:{version.snapshot_id}")
+                for version in latest.values()
+            ),
         )
+        result = {}
+        for draft in drafts:
+            version = latest.get(draft.id)
+            job = None if version is None else jobs.get(
+                (version.snapshot_id, f"analyze:{version.snapshot_id}")
+            )
+            result[draft.id] = (version, job)
+        return result
+
+    def _draft_payload(
+        draft, *, chapter_ids: frozenset[str] | None = None,
+        latest_and_job: tuple | None = None,
+    ) -> dict[str, object]:
+        _require_migrated_scene(draft, chapter_ids)
+        if latest_and_job is None:
+            latest_and_job = _latest_and_jobs(draft.project_id, (draft,))[draft.id]
+        _latest, job = latest_and_job
         return {
             "id": draft.id,
             "project_id": draft.project_id,
@@ -126,17 +151,12 @@ def register_drafts(
             "snapshot_id": version.snapshot_id,
         }
 
-    def _scene_payload(draft) -> dict[str, object]:
+    def _scene_payload(draft, latest_and_job: tuple | None = None) -> dict[str, object]:
         assert draft.chapter_id is not None
         assert draft.position is not None
-        versions = core_sot.list_draft_versions(
-            project_id=draft.project_id, draft_id=draft.id
-        )
-        latest = max(versions, key=lambda value: value.version_number, default=None)
-        job = None if latest is None or analysis is None else analysis.get_job_request(
-            project_id=draft.project_id, snapshot_id=latest.snapshot_id,
-            idempotency_key=f"analyze:{latest.snapshot_id}",
-        )
+        if latest_and_job is None:
+            latest_and_job = _latest_and_jobs(draft.project_id, (draft,))[draft.id]
+        latest, job = latest_and_job
         return {
             "id": draft.id,
             "project_id": draft.project_id,
@@ -151,17 +171,25 @@ def register_drafts(
             "analysis_snapshot_id": None if job is None else job.snapshot_id,
         }
 
-    def _chapter_payload(chapter) -> dict[str, object]:
-        scenes = core_sot.list_scenes(
-            project_id=chapter.project_id, chapter_id=chapter.id
-        )
+    def _chapter_payload(
+        chapter, scenes=None, latest_and_jobs: dict[str, tuple] | None = None,
+    ) -> dict[str, object]:
+        if scenes is None:
+            scenes = core_sot.list_scenes(
+                project_id=chapter.project_id, chapter_id=chapter.id
+            )
+        if latest_and_jobs is None:
+            latest_and_jobs = _latest_and_jobs(chapter.project_id, scenes)
         return {
             "id": chapter.id,
             "project_id": chapter.project_id,
             "title": chapter.title,
             "archived": chapter.archived,
             "position": chapter.position,
-            "scenes": [_scene_payload(scene) for scene in scenes],
+            "scenes": [
+                _scene_payload(scene, latest_and_jobs[scene.id])
+                for scene in scenes
+            ],
         }
 
     @app.get(
@@ -173,7 +201,18 @@ def register_drafts(
     async def list_chapters(project_id: str) -> dict[str, object]:
         try:
             chapters = core_sot.list_chapters(project_id=project_id)
-            return {"chapters": [_chapter_payload(chapter) for chapter in chapters]}
+            scenes = core_sot.list_scenes_by_chapter(
+                project_id=project_id,
+                chapter_ids=tuple(chapter.id for chapter in chapters),
+            )
+            latest_and_jobs = _latest_and_jobs(
+                project_id,
+                tuple(scene for group in scenes.values() for scene in group),
+            )
+            return {"chapters": [
+                _chapter_payload(chapter, scenes[chapter.id], latest_and_jobs)
+                for chapter in chapters
+            ]}
         except NotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except DraftOrderIntegrityError as exc:
@@ -364,7 +403,10 @@ def register_drafts(
             target_type="chapter",
             target_id=chapter_id,
         )
-        return {"scenes": [_scene_payload(scene) for scene in scenes]}
+        latest_and_jobs = _latest_and_jobs(project_id, scenes)
+        return {"scenes": [
+            _scene_payload(scene, latest_and_jobs[scene.id]) for scene in scenes
+        ]}
 
     @app.patch(
         "/projects/{project_id}/drafts/{draft_id}", response_model=DraftPayload,
@@ -489,7 +531,14 @@ def register_drafts(
             # The fix is the one-shot scripts/migrate_ordered_units.py, not a
             # corrected request, so surface a 503 instead of leaking an opaque 500.
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        return {"drafts": [_draft_payload(d) for d in drafts]}
+        chapter_ids = _project_chapter_ids(project_id)
+        latest_and_jobs = _latest_and_jobs(project_id, drafts)
+        return {"drafts": [
+            _draft_payload(
+                d, chapter_ids=chapter_ids, latest_and_job=latest_and_jobs[d.id]
+            )
+            for d in drafts
+        ]}
 
     @app.get(
         "/projects/{project_id}/drafts/{draft_id}", response_model=DraftPayload,

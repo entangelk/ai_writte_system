@@ -158,6 +158,11 @@ class CoreSotRepository(Protocol):
 
     def list_versions(self, draft_id: str) -> tuple[DraftVersion, ...]: ...
 
+    def list_versions_for_drafts(
+        self, project_id: str, draft_ids: tuple[str, ...]
+    ) -> tuple[DraftVersion, ...]:
+        """원고 여러 개의 버전을 한 번에 — 목록 응답이 원고마다 왕복하지 않게."""
+
     def find_save_request(
         self, project_id: str, draft_id: str, idempotency_key: str
     ) -> str | None: ...

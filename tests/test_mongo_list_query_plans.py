@@ -170,6 +170,18 @@ class ProjectListQueryPlanTest(unittest.TestCase):
             "projects", lambda: repo.list_projects_for_owner("owner-target")
         )
 
+    def test_versions_for_many_drafts(self) -> None:
+        repo = MongoCoreSotRepository(
+            self.client, db_name=self.db_name, use_transactions=False
+        )
+        # 다른 원고의 버전(같은 프로젝트)도 섞는다 — $in 이 그 원고들만 읽어야 한다.
+        self._seed("draft_versions", "draft_id", "draft-target",
+                   project_id=TARGET, version_number=1)
+        self._assert_scoped(
+            "draft_versions",
+            lambda: repo.list_versions_for_drafts(TARGET, ("draft-target",)),
+        )
+
     def test_needs_review_candidates(self) -> None:
         repo = MongoAnalysisRepository(
             self.client, db_name=self.db_name, use_transactions=False
@@ -179,6 +191,17 @@ class ProjectListQueryPlanTest(unittest.TestCase):
         self._assert_scoped(
             "analysis_candidates",
             lambda: repo.list_needs_review_candidates(TARGET),
+        )
+
+    def test_jobs_for_many_snapshots(self) -> None:
+        repo = MongoAnalysisRepository(
+            self.client, db_name=self.db_name, use_transactions=False
+        )
+        self._seed("analysis_jobs", "snapshot_id", "snapshot-target",
+                   project_id=TARGET)
+        self._assert_scoped(
+            "analysis_jobs",
+            lambda: repo.list_jobs_for_snapshots(TARGET, ("snapshot-target",)),
         )
 
     def test_identity_groups(self) -> None:
