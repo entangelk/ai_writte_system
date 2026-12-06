@@ -183,3 +183,71 @@ class HomonymTagTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NameCorrectionJoinsTheSameNameTest(unittest.TestCase):
+    """그룹 이름 교정 뒤 같은 이름의 그룹과 합친다(2026-12-06 v1.9.12 코퍼스 보강).
+
+    관측: 추출기가 앞 회차에서 이름 대신 호칭을 써, 같은 인물이 '호칭' 그룹과
+    '이름' 그룹으로 갈렸다. 작가가 호칭 그룹 이름을 고치면 같은 이름 = 같은 인물
+    규칙대로 하나가 돼야 한다.
+
+    under — 합치지 않으면 두 방향 셀이 모두, over — 다른 이름까지 합치면 무관 셀이
+    실패한다."""
+
+    def _two_groups(self, w, *, label_first):
+        pid = w["project_id"]
+        label = {"name": "주인공", "observation": "호칭으로 적힌 관찰"}
+        real = {"name": "Mina", "observation": "이름으로 적힌 관찰"}
+        first, second = (label, real) if label_first else (real, label)
+        a = _seed_candidate(w["analysis"], project_id=pid, logical_key="a", payload=first)
+        b = _seed_candidate(w["analysis"], project_id=pid, logical_key="b", payload=first)
+        older = _open_group(w["groups"], pid, a, b)
+        w["clock"].advance()
+        c = _seed_candidate(w["analysis"], project_id=pid, logical_key="c", payload=second)
+        d = _seed_candidate(w["analysis"], project_id=pid, logical_key="d", payload=second)
+        newer = _open_group(w["groups"], pid, c, d)
+        return (older, newer) if label_first else (newer, older)
+
+    def _correct(self, w, group):
+        return w["client"].post(
+            f"/projects/{w['project_id']}/analysis/review-inbox/groups/{group.group_id}/correct-name",
+            json={"expected_revision": 0, "name": "Mina"})
+
+    def test_a_newer_label_group_moves_into_the_older_name_group(self):
+        w = _build()
+        label_group, name_group = self._two_groups(w, label_first=False)
+
+        response = self._correct(w, label_group)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["merged_group_id"], name_group.group_id)
+        groups = _groups_of(_inbox(w))
+        self.assertEqual(list(groups), [name_group.group_id])
+        self.assertEqual(len(groups[name_group.group_id]), 4)
+
+    def test_an_older_label_group_absorbs_the_name_group(self):
+        w = _build()
+        label_group, name_group = self._two_groups(w, label_first=True)
+
+        response = self._correct(w, label_group)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()["merged_group_id"])
+        groups = _groups_of(_inbox(w))
+        self.assertEqual(list(groups), [label_group.group_id])
+        self.assertEqual(len(groups[label_group.group_id]), 4)
+        self.assertEqual(
+            w["groups"].get_group(w["project_id"], name_group.group_id).status.value,
+            "closed")
+
+    def test_a_different_name_is_left_alone(self):
+        w = _build()
+        label_group, name_group = self._two_groups(w, label_first=False)
+
+        response = w["client"].post(
+            f"/projects/{w['project_id']}/analysis/review-inbox/groups/{label_group.group_id}/correct-name",
+            json={"expected_revision": 0, "name": "Sora"})
+
+        self.assertIsNone(response.json()["merged_group_id"])
+        self.assertEqual(len(_groups_of(_inbox(w))), 2)

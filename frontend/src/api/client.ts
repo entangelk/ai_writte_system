@@ -1276,7 +1276,7 @@ export interface IdentityGroupApprovalState {
   finished_at: string | null;
 }
 
-export function correctIdentityGroupName(projectId: string, groupId: string, expectedRevision: number, name: string): Promise<{ group_id: string; group_revision: number; corrected_ids: string[] }> {
+export function correctIdentityGroupName(projectId: string, groupId: string, expectedRevision: number, name: string): Promise<{ group_id: string; group_revision: number; corrected_ids: string[]; merged_group_id: string | null }> {
   return request(`/projects/${projectId}/analysis/review-inbox/groups/${groupId}/correct-name`, {
     method: "POST", body: JSON.stringify({ expected_revision: expectedRevision, name }),
   });

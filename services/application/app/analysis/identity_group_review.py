@@ -192,6 +192,10 @@ class GroupNameCorrectionResult:
     group_id: str
     group_revision: int
     corrected_ids: tuple[str, ...]
+    #: 고친 후보들이 이제 속한 그룹이 ``group_id`` 와 다를 때 그 그룹 — 같은 이름의
+    #: 더 오래된 그룹에 흡수됐다는 뜻이다. 이 그룹이 살아남아 다른 그룹을 흡수했거나
+    #: 합칠 그룹이 없었으면 ``None``(후보는 ``group_id`` 에 그대로 있다).
+    merged_group_id: str | None = None
 
 
 class CandidateIdentityGroupReviewService:
@@ -272,11 +276,16 @@ class CandidateIdentityGroupReviewService:
             group_id=group_id, idempotent_replay=edit.idempotent_replay,
         )
 
-    def correct_group_name(
+    async def correct_group_name(
         self, *, project_id: str, group_id: str, expected_revision: int,
         name: str,
     ) -> GroupNameCorrectionResult:
-        """Correct all pending character names while retaining group review."""
+        """Correct all pending character names while retaining group review.
+
+        같은 이름 = 같은 인물(SoT v1.9.11)이므로, 고친 이름의 그룹이 이미 있으면 둘을
+        합친다(2026-12-06 코퍼스: 추출기가 앞 회차에서 이름 대신 호칭을 써 같은 인물이
+        두 그룹이 됐다). 합치는 규칙은 판정 서비스의 그룹 병합 그대로다 — 오래된
+        그룹이 살아남고 다른 쪽은 ``closed`` 가 된다."""
         group = self._identity.get_group(project_id, group_id)
         if group.status is IdentityGroupStatus.CLOSED:
             raise CandidateIdentityGroupNotFoundError(
@@ -360,9 +369,16 @@ class CandidateIdentityGroupReviewService:
             )
             corrected.append(edit.candidate.id)
         updated = self._identity.bump_revision(project_id, group_id)
+        merged_group_id = None
+        if corrected:
+            survivor = (await self._same_name.judge_candidate(
+                project_id=project_id, candidate_id=corrected[0],
+            )).group_id
+            if survivor is not None and survivor != group_id:
+                merged_group_id = survivor
         return GroupNameCorrectionResult(
             group_id=group_id, group_revision=updated.revision,
-            corrected_ids=tuple(corrected),
+            corrected_ids=tuple(corrected), merged_group_id=merged_group_id,
         )
 
     # --- Slice 4 — 그룹 거절 -------------------------------------------------

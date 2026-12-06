@@ -30,6 +30,7 @@ describe("HelpTip", () => {
     expect(grouping).toMatch(/이름이 같으면 같은 사람/);
     expect(grouping).toMatch(/떡밥: 자동으로 묶지 않습니다/);
     expect(grouping).toMatch(/하나를 거절해 정리/);
+    expect(grouping).toMatch(/그룹 이름 수정.*합쳐집니다/);
     expect(HOMONYM_TAG_HELP.join(" ")).toMatch(/AI는 태그를 만들지 않습니다/);
     expect(ANALYSIS_HELP.join(" ")).toMatch(/떡밥은 자동으로 묶지 않습니다/);
   });

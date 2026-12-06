@@ -952,7 +952,7 @@ def register_analysis(
     ) -> dict[str, object]:
         try:
             _require_project_exists(project_id)
-            result = identity_group_review.correct_group_name(
+            result = await identity_group_review.correct_group_name(
                 project_id=project_id, group_id=group_id,
                 expected_revision=body.expected_revision, name=body.name,
             )
@@ -975,6 +975,7 @@ def register_analysis(
             "group_id": result.group_id,
             "group_revision": result.group_revision,
             "corrected_ids": list(result.corrected_ids),
+            "merged_group_id": result.merged_group_id,
         }
 
     @app.post(
