@@ -10,6 +10,8 @@ import {
   type BillableRequestOptions,
 } from "../api/client";
 import { useMemberQuota } from "../quota/useMemberQuota";
+import { HelpTip } from "../help/HelpTip";
+import { ANALYSIS_HELP } from "../help/helpTexts";
 
 type AnalysisTriggerProps = {
   projectId: string;
@@ -261,7 +263,10 @@ export function AnalysisTrigger(props: AnalysisTriggerProps) {
       <div className="version-panel-heading">
         <div>
           <p className="eyebrow">검토 후보 생성</p>
-          <h2 id="analysis-title">원고 분석</h2>
+          <div className="heading-with-help">
+            <h2 id="analysis-title">원고 분석</h2>
+            <HelpTip topic="원고 분석" lines={ANALYSIS_HELP} />
+          </div>
         </div>
         <Link
           className="review-link"

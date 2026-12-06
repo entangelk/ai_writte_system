@@ -3900,3 +3900,51 @@ main {
   .landing-nav a:not(.landing-logo) { display: none; }
   .landing-logo, .landing-nav button { white-space: nowrap; }
 }
+
+/* "?" 도움말(2026-12-06). 제목 옆에 놓이는 작은 원형 버튼과, 누르면 펼쳐지는
+   본문. 본문은 흐름 안에 놓는다 — 떠 있는 말풍선은 좁은 패널에서 잘린다. */
+/* 제목과 "?" 를 한 줄에 두고, 펼친 본문은 아래 줄 전체를 쓴다. */
+.heading-with-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.help-tip {
+  display: inline;
+  font-family: system-ui, sans-serif;
+  font-weight: 400;
+}
+
+.help-tip-button {
+  display: inline-grid;
+  place-items: center;
+  width: 1.35em;
+  height: 1.35em;
+  margin-left: var(--space-2);
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--type-small);
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.help-tip-body {
+  display: block;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-body);
+  font-size: var(--type-small);
+  line-height: 1.5;
+}
+
+.help-tip-line {
+  display: block;
+}

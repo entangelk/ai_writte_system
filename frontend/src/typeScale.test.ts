@@ -137,6 +137,9 @@ const MIGRATED: Record<string, string> = {
 
   // Slice 6 — 정체성 그룹의 경고 문구와 그룹 액션 결과 상자.
   ".group-warning": "small",
+  // "?" 도움말(2026-12-06) — 버튼 글자와 펼친 본문.
+  ".help-tip-button": "small",
+  ".help-tip-body": "small",
   ".group-outcome": "small",
 
   ".page-heading > p:last-child": "base",

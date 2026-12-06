@@ -384,6 +384,14 @@ describe("ReviewInbox — 정체성 그룹", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ homonym_tag: "형사" });
   });
 
+  it("explains how candidates are grouped behind a help button next to the list title", async () => {
+    mockFetch({ body: mixedInbox() });
+    renderInbox();
+    expect(await screen.findByRole("heading", { name: "기억 후보" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "도움말: 후보가 묶이는 방식" }));
+    expect(screen.getByRole("note")).toHaveTextContent(/떡밥: 자동으로 묶지 않습니다/);
+  });
+
   it("folds grouped members into one group row and leaves ungrouped rows alone", async () => {
     mockFetch({ body: mixedInbox() });
     renderInbox();

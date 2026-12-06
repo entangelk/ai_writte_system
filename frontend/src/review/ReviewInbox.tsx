@@ -22,6 +22,8 @@ import {
   type ReviewInboxListResponse,
 } from "../api/client";
 import { payloadValueText } from "../projects/memoryPresentation";
+import { HelpTip } from "../help/HelpTip";
+import { GROUPING_HELP, HOMONYM_TAG_HELP } from "../help/helpTexts";
 
 // The frontend never recomputes eligibility. Each button is rendered from the
 // server's affordance (`eligible` drives `disabled`, `reason` fills the title),
@@ -409,7 +411,10 @@ export function ReviewInbox() {
           setTagDraft(null);
         });
       }}>
-        <label htmlFor={inputId}>동명이인 태그 — 같은 이름의 다른 사람을 가릅니다(비우면 태그를 지웁니다)</label>
+        <span>
+          <label htmlFor={inputId}>동명이인 태그 — 같은 이름의 다른 사람을 가릅니다(비우면 태그를 지웁니다)</label>
+          <HelpTip topic="동명이인 태그" lines={HOMONYM_TAG_HELP} />
+        </span>
         <input id={inputId} value={tagDraft.tag} placeholder="예: 형사"
           onChange={(event) => setTagDraft({ candidateId: item.candidate_id, tag: event.target.value })} />
         <div className="row-actions">
@@ -676,7 +681,10 @@ export function ReviewInbox() {
         <p className="status-copy">검토 항목을 불러오는 중…</p>
       ) : data === null ? null : (
         <>
-          <h2 className="section-title">기억 후보</h2>
+          <div className="heading-with-help">
+            <h2 className="section-title">기억 후보</h2>
+            <HelpTip topic="후보가 묶이는 방식" lines={GROUPING_HELP} />
+          </div>
           {data.items.length === 0 ? (
             <div className="empty-state">
               <p>검토할 기억 후보가 없습니다.</p>

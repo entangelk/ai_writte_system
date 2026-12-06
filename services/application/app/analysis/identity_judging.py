@@ -16,7 +16,9 @@ Slice 1(오너 C 채택, 2026-09-02). 후보 하나를 기준으로 같은 proje
 - **인물은 판정하지 않는다**(동명이인 브리프 D1=A, 2026-12-06): 이름 키
   (``memory/scope.character_key`` — 정규화 이름 + 동명이인 태그)가 같으면 같은
   인물이다. 판정 호출·예산·모순 표시 없이 묶고 relation 은 ``same_name`` 이다.
-  아래의 판정·예산·모순 규칙은 사건·떡밥의 것이다.
+  아래의 판정·예산·모순 규칙은 사건의 것이다.
+- **떡밥은 판정하지 않는다**(판정 비용 브리프 B, 2026-12-06): shortlist 가 늘
+  비어 no-op 이다. 떡밥 그룹은 추출기의 회수 연결(``link_resolution``)로만 생긴다.
 - **shortlist**: character는 이름 키 일치 신호가 전부다
   (후보 payload에는 별칭 필드가 없다 — 2B.7 alias matcher는 canonical 축이라 이
   경로에 쓰지 않는다). event/open-question은 주입된 retriever가 고르고,
@@ -383,6 +385,11 @@ class CandidateIdentityJudgingService:
                 for candidate in pool
                 if _normalized_character_name(candidate) == target
             )
+        if focal.candidate_type is AnalysisCandidateType.OPEN_QUESTION_OBSERVATION:
+            # 떡밥은 판정하지 않는다(판정 비용 브리프 B, 2026-12-06). 30화에서 71건 중
+            # same 1건이었다 — 추출기가 기존 떡밥 목록을 보고(v10) 답은 회수 연결이
+            # 잇는다. 같은 떡밥의 재진술은 사람이 검토함에서 정리한다.
+            return ()
         if self._shortlist_retriever is None:
             # adapter가 없으면 빈 shortlist — 실패가 아니라 no-op이다.
             return ()

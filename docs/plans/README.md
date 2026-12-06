@@ -85,7 +85,7 @@
 | [`review-inbox-pagination-decisions.md`](review-inbox-pagination-decisions.md) | 600화 규모에서 검토함 목록이 읽기 목표(p95 200ms)를 넘는 문제 — 응답 계약·화면을 바꾸는 페이지 나누기 | **Resolved — A 채택**(개수 API + 항목 단위 응답 페이지, v1.9.9) |
 | [`review-inbox-storage-paging-design.md`](review-inbox-storage-paging-design.md) | 검토함 저장소 단위 페이지(B) 설계 — 커서 뒤 후보만 읽어 응답 시간을 프로젝트 크기와 무관하게 | **Implemented — B1 창 스캔**(v1.9.10, `total_entries` 제거) |
 | [`character-same-name-homonym-decisions.md`](character-same-name-homonym-decisions.md) | 같은 이름의 인물 관찰은 같은 사람으로 묶고, 동명이인은 태그로 가른다(오너 방향 2026-12-06) — 적용 방식·태그 주체·저장 위치 | **Resolved**(D1 A · D2 C — C1 구현 v1.9.11, C2 대기 · D3 A) |
-| [`event-question-judging-cost-decisions.md`](event-question-judging-cost-decisions.md) | 사건·떡밥 판정이 화당 시간의 2/3 — 떡밥 판정 끄기·동시 호출·shortlist 축소 중 무엇을 하나(v1.9.11 코퍼스) | **Proposed**(추천 B 떡밥 판정 끄기) |
+| [`event-question-judging-cost-decisions.md`](event-question-judging-cost-decisions.md) | 사건·떡밥 판정이 화당 시간의 2/3 — 떡밥 판정 끄기·동시 호출·shortlist 축소 중 무엇을 하나(v1.9.11 코퍼스) | **Resolved**(B 떡밥 판정 끄기 + "?" 도움말, v1.9.12) |
 | [`analysis-run-async-job-decisions.md`](analysis-run-async-job-decisions.md) | 분석 실행·최종 저장을 비동기 잡으로 — 분석 1건이 대부분 프록시 100초 초과(범위·잡 상태 위치·중단 잡·API·최종 저장·과금) | **구현 완료 — D1~D6 전부 A**(2026-12-04, SoT v1.9.2) |
 
 ### Phase 3 — 파생 색인

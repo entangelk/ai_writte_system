@@ -572,19 +572,17 @@ class GroupRepresentativeTest(IdentityJudgingTestBase):
 
     def test_budget_is_left_for_other_focals_in_the_run(self) -> None:
         """코퍼스 관측의 재현: 같은 이름 그룹이 커도 focal 하나가 판정 1건만
-        써서 같은 run 의 다음 focal(떡밥)이 예산을 받는다."""
+        써서 같은 run 의 다음 focal(다른 사건)이 예산을 받는다."""
         ids = tuple(f"cand-{i:02d}" for i in range(10))
         self._store(*self._same_name(*ids))
         self._seed_group(*ids)
         focal = _candidate(candidate_id="cand-new", payload={"event": "Ariel"})
-        q1 = _candidate(candidate_id="cand-q1", candidate_type=QUESTION,
-                        payload={"question": "게이트의 정체는?"})
-        q2 = _candidate(candidate_id="cand-q2", candidate_type=QUESTION,
-                        payload={"question": "게이트는 누가 만들었나?"})
+        q1 = _candidate(candidate_id="cand-q1", payload={"event": "게이트가 열렸다"})
+        q2 = _candidate(candidate_id="cand-q2", payload={"event": "게이트가 다시 열렸다"})
         self._store(focal, q1, q2)
         judge = _ScriptedJudge({
             _pair("cand-00", "cand-new"): IdentityJudgement(IdentityRelationVerdict.SAME, "대표"),
-            _pair("cand-q1", "cand-q2"): IdentityJudgement(IdentityRelationVerdict.SAME, "같은 떡밥"),
+            _pair("cand-q1", "cand-q2"): IdentityJudgement(IdentityRelationVerdict.SAME, "같은 사건"),
         })
         service = self._service(
             judge=judge, retriever=_ScriptedRetriever(
@@ -852,6 +850,52 @@ class GroupMergeTest(IdentityJudgingTestBase):
             if g.status is IdentityGroupStatus.OPEN
         ]
         self.assertEqual(len(open_groups), 1)
+
+
+class OpenQuestionNotJudgedTest(IdentityJudgingTestBase):
+    """판정 비용 브리프 B(2026-12-06): 떡밥은 판정하지 않는다.
+
+    under — 떡밥을 다시 판정에 태우면 ``_ScriptedJudge({})`` 가 KeyError 로 실패한다.
+    over — 사건까지 끄면 사건 셀이, 회수 연결까지 끄면 그 셀이 실패한다."""
+
+    def test_open_questions_are_not_shortlisted_even_when_the_retriever_picks_them(self) -> None:
+        q1 = _candidate(candidate_id="cand-q1", candidate_type=QUESTION,
+                        payload={"question": "게이트의 정체는?"})
+        q2 = _candidate(candidate_id="cand-q2", candidate_type=QUESTION,
+                        payload={"question": "게이트의 정체는?"})
+        self._store(q1, q2)
+        retriever = _ScriptedRetriever({"cand-q1": ("cand-q2",)})
+
+        result = self._judge_candidate(
+            self._service(judge=_ScriptedJudge({}), retriever=retriever),
+            candidate_id="cand-q1")
+
+        self.assertEqual(result.shortlisted_candidate_ids, ())
+        self.assertEqual(self.groups.list_relations("p1"), ())
+
+    def test_events_are_still_judged(self) -> None:
+        self._store(_candidate(candidate_id="cand-e1"), _candidate(candidate_id="cand-e2"))
+        judge = _ScriptedJudge({_pair("cand-e1", "cand-e2"): IdentityJudgement(
+            IdentityRelationVerdict.SAME, "같은 사건")})
+
+        self._judge_candidate(self._service(judge=judge), candidate_id="cand-e1")
+
+        self.assertEqual(judge.calls, [_pair("cand-e1", "cand-e2")])
+
+    def test_resolution_links_still_group_an_answer_with_its_question(self) -> None:
+        q = _candidate(candidate_id="cand-q1", candidate_type=QUESTION,
+                       payload={"question": "게이트의 정체는?"})
+        a = _candidate(candidate_id="cand-q2", candidate_type=QUESTION,
+                       payload={"question": "게이트의 정체는?", "answer": "차원문"})
+        self._store(q, a)
+
+        group = self._service().link_resolution(
+            project_id="p1", answer_candidate_id="cand-q2", question_candidate_id="cand-q1")
+
+        self.assertIsNotNone(group)
+        self.assertEqual(
+            sorted(m.candidate_id for m in self.groups.list_members("p1", group.group_id)),
+            ["cand-q1", "cand-q2"])
 
 
 class SameNameCharacterTest(IdentityJudgingTestBase):
