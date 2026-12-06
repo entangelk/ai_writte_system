@@ -270,7 +270,48 @@ class CharacterAspectPayloadTest(unittest.TestCase):
             )
 
 
+class HomonymTagPayloadTest(unittest.TestCase):
+    """동명이인 브리프 D3=A(2026-12-06): 인물 관찰의 선택 필드 ``homonym_tag``.
+
+    under — 필드를 빼면 수용 셀이, over — 사건·떡밥에도 열면 거절 셀이 실패한다."""
+
+    def test_homonym_tag_is_accepted_on_characters(self):
+        normalized = validate_candidate_payload(
+            AnalysisCandidateType.CHARACTER_OBSERVATION,
+            {"name": "아린", "observation": "x", "homonym_tag": "형사"},
+        )
+        self.assertEqual(normalized["homonym_tag"], "형사")
+
+    def test_homonym_tag_is_rejected_elsewhere(self):
+        with self.assertRaises(InvalidAnalysisPayload):
+            validate_candidate_payload(
+                AnalysisCandidateType.EVENT_OBSERVATION,
+                {"event": "문이 열렸다.", "homonym_tag": "형사"},
+            )
+
+
 class AnalysisExtractionAdapterTest(unittest.IsolatedAsyncioTestCase):
+    async def test_extractor_drops_a_homonym_tag_it_was_not_allowed_to_make(self):
+        """D2=C1: 태그는 작가만 만든다. 모델이 낸 태그는 버리고 후보는 산다.
+
+        under — 버리지 않으면 태그가 남는다. over — 거절하면 draft 가 0 이 된다."""
+        provider = FakeLLMProvider([GenerationResult(
+            model="fake-gemma",
+            content=_content([_candidate("character_observation", {
+                "name": "민아", "observation": "x", "homonym_tag": "학생",
+            })]),
+            finish_reason="stop",
+        )])
+        adapter = AnalysisExtractionAdapter(provider, source_refs=_REFS)
+
+        drafts = await adapter.extract(SnapshotText(
+            project_id="project-1", snapshot_id="snapshot-1", raw_text="민아",
+            content_hash="hash-1", block_ids=("block-1",),
+        ))
+
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(dict(drafts[0].payload), {"name": "민아", "observation": "x"})
+
     async def test_fake_provider_result_parses_into_candidate_drafts(self):
         provider = FakeLLMProvider(
             [

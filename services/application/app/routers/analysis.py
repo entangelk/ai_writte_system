@@ -104,6 +104,7 @@ from ..api.models import (
     CreateAnalysisJobRequest,
     EditCandidateRequest,
     ReconcileCharacterRequest,
+    TagHomonymRequest,
 )
 from ..api.payloads import _analysis_job_payload, _memory_payload, _scope_payload
 
@@ -974,6 +975,43 @@ def register_analysis(
             "group_id": result.group_id,
             "group_revision": result.group_revision,
             "corrected_ids": list(result.corrected_ids),
+        }
+
+    @app.post(
+        "/projects/{project_id}/analysis/candidates/{candidate_id}/homonym-tag",
+        responses=_owned(_ERRORS_400_404_409),
+        dependencies=_REQUIRE_PROJECT_OWNER,
+    )
+    async def tag_candidate_homonym(
+        project_id: str, candidate_id: str, body: TagHomonymRequest,
+        current=Depends(require_authenticated_user),
+    ) -> dict[str, object]:
+        # 동명이인 브리프 D2=C1(2026-12-06): 검토 대기 인물 후보에 태그를 붙인
+        # 새 대기 버전을 만들고 이름 키로 다시 묶는다. 승인은 하지 않는다.
+        try:
+            _require_project_exists(project_id)
+            result = await identity_group_review.tag_homonym(
+                project_id=project_id, candidate_id=candidate_id,
+                homonym_tag=body.homonym_tag,
+            )
+        except (AnalysisNotFound, NotFound) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except InvalidCandidateStateTransition as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except InvalidAnalysisCandidate as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not result.idempotent_replay:
+            activity.record(
+                project_id=project_id, actor_user_id=current.id,
+                action="candidate_homonym_tagged",
+                target_type="candidate", target_id=candidate_id,
+                after=f"candidate={result.candidate_id}",
+            )
+        return {
+            "original_candidate_id": result.original_candidate_id,
+            "candidate_id": result.candidate_id,
+            "group_id": result.group_id,
+            "idempotent_replay": result.idempotent_replay,
         }
 
     @app.post(

@@ -78,7 +78,7 @@ from services.application.app.observability.llm_call_audit import (
 from services.application.app.observability.llm_call_scope import llm_call_scope
 from services.llm_gateway.app.errors import ProviderError, ProviderErrorCode
 
-from tests.test_identity_judging import _candidate
+from tests.test_identity_judging import _SameTextRetriever, _candidate
 from tests.test_llm_call_sites import _observed
 
 
@@ -189,6 +189,7 @@ class RunnerWiringTestBase(unittest.IsolatedAsyncioTestCase):
                 group_service=groups,
                 candidate_repository=repo,
                 judge=judge,
+                shortlist_retriever=_SameTextRetriever(),
             )
         runner = AnalysisExtractionRunner(
             analysis_service=analysis_service,
@@ -204,23 +205,27 @@ class RunnerWiringTestBase(unittest.IsolatedAsyncioTestCase):
             "runner": runner,
         }
 
-    def _draft(self, logical_key, name, anchor):
+    def _draft(self, logical_key, text, anchor):
+        """판정을 타는 사건 후보. 같은 ``text`` 끼리 shortlist 된다.
+
+        인물은 판정 없이 이름으로 묶이므로(동명이인 브리프 D1=A, 2026-12-06)
+        판정 배선은 사건으로 잰다."""
+        return AnalysisCandidateDraft(
+            candidate_type=AnalysisCandidateType.EVENT_OBSERVATION,
+            provenance=AnalysisProvenance.SOURCE_OBSERVED,
+            confidence=0.9,
+            source_anchors=(CandidateSourceAnchor(**anchor),),
+            payload={"event": text},
+            logical_key=logical_key,
+        )
+
+    def _character_draft(self, logical_key, name, anchor):
         return AnalysisCandidateDraft(
             candidate_type=AnalysisCandidateType.CHARACTER_OBSERVATION,
             provenance=AnalysisProvenance.SOURCE_OBSERVED,
             confidence=0.9,
             source_anchors=(CandidateSourceAnchor(**anchor),),
             payload={"name": name, "observation": f"{name}에 대한 관찰"},
-            logical_key=logical_key,
-        )
-
-    def _event_draft(self, logical_key, anchor):
-        return AnalysisCandidateDraft(
-            candidate_type=AnalysisCandidateType.EVENT_OBSERVATION,
-            provenance=AnalysisProvenance.SOURCE_OBSERVED,
-            confidence=0.9,
-            source_anchors=(CandidateSourceAnchor(**anchor),),
-            payload={"event": "민아가 편지를 발견했다."},
             logical_key=logical_key,
         )
 
@@ -284,7 +289,7 @@ class SuccessPathWiringTest(RunnerWiringTestBase):
                     candidate_id=old_id,
                     project_id=saved["project_id"],
                     job_id="old-job",
-                    payload={"name": "민아", "observation": "옛 관찰"},
+                    payload={"event": "민아"},
                 ),
                 logical_key=f"lk-{old_id}",
             )
@@ -319,16 +324,16 @@ class SuccessPathWiringTest(RunnerWiringTestBase):
         )
 
     async def test_no_shortlist_is_noop(self):
-        # character 이름 불일치 2건 + retriever 미주입 event 2건 — 어느 축도
+        # 인물 이름 불일치 2건 + retriever 가 고르지 않는 사건 2건 — 어느 축도
         # shortlist가 비면 judge를 부르지 않는다(Slice 1 B1의 runner 면).
         judge = _AlwaysSameJudge()
         wiring = self._wiring(
             judge,
             lambda saved: (
-                self._draft("c1", "민아", saved["anchors"]["min-a"]),
-                self._draft("c2", "수아", saved["anchors"]["su-a"]),
-                self._event_draft("e1", saved["anchors"]["min-a"]),
-                self._event_draft("e2", saved["anchors"]["su-a"]),
+                self._character_draft("c1", "민아", saved["anchors"]["min-a"]),
+                self._character_draft("c2", "수아", saved["anchors"]["su-a"]),
+                self._draft("e1", "민아", saved["anchors"]["min-a"]),
+                self._draft("e2", "수아", saved["anchors"]["su-a"]),
             ),
         )
 
@@ -354,6 +359,51 @@ class SuccessPathWiringTest(RunnerWiringTestBase):
         self.assertEqual(
             wiring["groups"].list_relations(wiring["saved"]["project_id"]), ()
         )
+
+
+class SameNameCharacterWiringTest(RunnerWiringTestBase):
+    """동명이인 브리프 D1=A(2026-12-06): 인물은 runner 에서도 판정 없이 묶인다.
+
+    under — 인물을 판정에 다시 태우면 judge.calls 가 생긴다. over — 묶기를
+    끄면 그룹이 0 이 된다."""
+
+    async def test_same_name_characters_group_without_a_judge_call(self):
+        judge = _AlwaysDifferentJudge()
+        wiring = self._wiring(judge, lambda saved: tuple(
+            self._character_draft(f"c{i}", "민아", saved["anchors"]["min-a"])
+            for i in range(1, 4)
+        ))
+
+        result = await self._run(wiring, key="same-name-run")
+
+        self.assertIs(result.job.status, AnalysisJobStatus.SUCCEEDED)
+        self.assertEqual(judge.calls, [])
+        project_id = wiring["saved"]["project_id"]
+        (group,) = wiring["groups"].list_groups(project_id)
+        self.assertEqual(
+            sorted(m.candidate_id for m in wiring["groups"].list_members(
+                project_id, group.group_id)),
+            sorted(c.id for c in result.candidates),
+        )
+        self.assertEqual(
+            {r.source for r in wiring["groups"].list_relations(project_id)},
+            {"same_name"},
+        )
+
+    async def test_characters_do_not_spend_the_run_budget(self):
+        """인물 21쌍이 먼저 와도 같은 run 의 사건 판정은 예산을 받는다."""
+        judge = _AlwaysSameJudge()
+        wiring = self._wiring(judge, lambda saved: tuple(
+            self._character_draft(f"c{i}", "민아", saved["anchors"]["min-a"])
+            for i in range(1, 8)
+        ) + (
+            self._draft("e1", "편지", saved["anchors"]["min-a"]),
+            self._draft("e2", "편지", saved["anchors"]["su-a"]),
+        ))
+
+        await self._run(wiring, key="same-name-budget")
+
+        self.assertEqual(len(judge.calls), 1)
 
 
 class FanOutCapTest(RunnerWiringTestBase):
@@ -445,6 +495,7 @@ class IsolationTest(RunnerWiringTestBase):
             group_service=wiring["groups"],
             candidate_repository=wiring["repo"],
             judge=None,
+            shortlist_retriever=_SameTextRetriever(),
         )
 
         result = await self._run(wiring, key="identity-run-nojudge")

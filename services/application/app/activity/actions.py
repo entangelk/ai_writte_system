@@ -132,6 +132,11 @@ _REVIEW: tuple[ActivityAction, ...] = (
     ActivityAction("candidate_edited", "POST",
                    "/projects/{project_id}/analysis/candidates/{candidate_id}/edit",
                    "candidate"),
+    # 동명이인 태그(2026-12-06, 브리프 D2=C1) — 정본은 바꾸지 않지만 후보가 어느
+    # 인물로 묶이는지를 바꾸는 사람의 판단이다. replay 는 행을 남기지 않는다.
+    ActivityAction("candidate_homonym_tagged", "POST",
+                   "/projects/{project_id}/analysis/candidates/{candidate_id}/homonym-tag",
+                   "candidate"),
     ActivityAction("candidate_confirmed", "POST",
                    "/projects/{project_id}/analysis/candidates/{candidate_id}/confirm",
                    "candidate"),

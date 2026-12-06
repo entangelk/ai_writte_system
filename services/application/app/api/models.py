@@ -933,6 +933,11 @@ class CorrectGroupNameRequest(BaseModel):
     name: str
 
 
+class TagHomonymRequest(BaseModel):
+    # 빈 문자열은 태그를 지운다(동명이인 브리프 D2=C1).
+    homonym_tag: str
+
+
 class EditCandidateRequest(BaseModel):
     payload: dict[str, object]
 

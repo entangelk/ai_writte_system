@@ -288,6 +288,13 @@ def _candidate_draft(
     source_anchors = _source_anchors(item["source_anchors"], catalog)
     raw_payload, resolves = _split_resolution(
         candidate_type, item["payload"], open_question_ids)
+    if isinstance(raw_payload, Mapping) and "homonym_tag" in raw_payload:
+        # 동명이인 브리프 D2=C1(2026-12-06): 태그는 작가만 만든다. 추출기가 낸
+        # 값은 버린다 — 근거 없는 태그가 같은 사람을 다시 가른다. 거절하지 않는
+        # 것은 회차 분석 전체를 실패시킬 일이 아니어서다. C2 가 고르기를 연다.
+        raw_payload = {
+            key: value for key, value in raw_payload.items() if key != "homonym_tag"
+        }
     try:
         payload = validate_candidate_payload(candidate_type, raw_payload)
     except InvalidAnalysisPayload as exc:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from numbers import Real
@@ -778,8 +778,43 @@ class AnalysisService:
         name: str,
     ) -> "CandidateEdit":
         """Mint a pending successor for a group name correction, without promotion."""
+        return self._mint_pending_successor(
+            project_id=project_id, candidate_id=candidate_id,
+            logical_key=f"group-name:{group_id}:{candidate_id}",
+            change=lambda payload: {**payload, "name": name},
+        )
+
+    def tag_pending_homonym(
+        self, *, project_id: str, candidate_id: str, homonym_tag: str,
+    ) -> "CandidateEdit":
+        """동명이인 태그를 붙이거나 고치거나 지운 검토 대기 새 버전(브리프 D2=C1).
+
+        이름 교정과 같은 모양이다 — 옛 후보는 ``superseded`` 로 남고 새 버전이
+        ``needs_review`` 로 선다. 빈 태그는 태그를 지운다(필드를 뺀다). 원본 하나에
+        한 번이다(``homonym-tag:{id}``) — 다시 고치려면 새 버전을 태그한다."""
+        tag = homonym_tag.strip()
+
+        def change(payload: Mapping[str, Any]) -> dict[str, Any]:
+            changed = {k: v for k, v in payload.items() if k != "homonym_tag"}
+            if tag:
+                changed["homonym_tag"] = tag
+            return changed
+
         original = self._require_candidate(project_id, candidate_id)
-        logical_key = f"group-name:{group_id}:{original.id}"
+        if original.candidate_type is not AnalysisCandidateType.CHARACTER_OBSERVATION:
+            raise InvalidAnalysisCandidate("only character observations carry a homonym tag")
+        return self._mint_pending_successor(
+            project_id=project_id, candidate_id=candidate_id,
+            logical_key=f"homonym-tag:{candidate_id}", change=change,
+            reject_unchanged=True,
+        )
+
+    def _mint_pending_successor(
+        self, *, project_id: str, candidate_id: str, logical_key: str,
+        change: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+        reject_unchanged: bool = False,
+    ) -> "CandidateEdit":
+        original = self._require_candidate(project_id, candidate_id)
         existing_id = self._repo.find_candidate_request(
             project_id, original.task_id, logical_key
         )
@@ -796,8 +831,10 @@ class AnalysisService:
                 f"cannot correct candidate in status {original.status}"
             )
         payload = self._validate_payload(
-            original.candidate_type, {**original.payload, "name": name}
+            original.candidate_type, change(original.payload)
         )
+        if reject_unchanged and dict(payload) == dict(original.payload):
+            raise InvalidAnalysisCandidate("the edit changes nothing")
         successor = replace(
             original, id=self._repo.next_candidate_id(),
             status=AnalysisCandidateStatus.NEEDS_REVIEW,

@@ -25,7 +25,9 @@ _REQUIRED_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
 # ``{name, observation}`` payloads keep validating — no migration. A present aspect
 # must still be a non-empty string; unknown fields remain rejected.
 _OPTIONAL_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
-    AnalysisCandidateType.CHARACTER_OBSERVATION: ("aspect",),
+    # 동명이인 태그(2026-12-06 브리프 D3=A): 같은 이름의 다른 사람을 가른다.
+    # 이름 키 규칙은 ``memory/scope.character_key`` 하나가 정한다.
+    AnalysisCandidateType.CHARACTER_OBSERVATION: ("aspect", "homonym_tag"),
     # 추출 프롬프트 v10(2026-12-05): 떡밥의 길이(AI 참고값)와 회수된 답. 둘 다
     # 선택이라 기존 {question} 은 그대로 유효하다(마이그레이션 없음).
     AnalysisCandidateType.OPEN_QUESTION_OBSERVATION: ("horizon", "answer"),

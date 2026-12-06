@@ -13,7 +13,11 @@ Slice 1(오너 C 채택, 2026-09-02). 후보 하나를 기준으로 같은 proje
   있으면 judge를 다시 부르지 않고 그 판정을 재사용한다. 첫 판정이 승리하되
   재실행의 효과 적용(그룹 연결·모순 표시)은 멱등하게 다시 일어난다 — 중간에
   죽은 실행이 남긴 빈자리를 스스로 메운다.
-- **shortlist**: character는 정규화 이름(``normalize_name``) 일치 신호가 전부다
+- **인물은 판정하지 않는다**(동명이인 브리프 D1=A, 2026-12-06): 이름 키
+  (``memory/scope.character_key`` — 정규화 이름 + 동명이인 태그)가 같으면 같은
+  인물이다. 판정 호출·예산·모순 표시 없이 묶고 relation 은 ``same_name`` 이다.
+  아래의 판정·예산·모순 규칙은 사건·떡밥의 것이다.
+- **shortlist**: character는 이름 키 일치 신호가 전부다
   (후보 payload에는 별칭 필드가 없다 — 2B.7 alias matcher는 canonical 축이라 이
   경로에 쓰지 않는다). event/open-question은 주입된 retriever가 고르고,
   **retriever가 없으면 shortlist가 비는 no-op**다(fail-closed 아님).
@@ -61,7 +65,7 @@ from services.application.app.analysis.models import (
     AnalysisCandidateType,
 )
 from services.application.app.analysis.repository import AnalysisRepository
-from services.application.app.memory.scope import normalize_name
+from services.application.app.memory.scope import character_key
 
 #: S-1 D3(오너 2026-09-05 = 지금 시행). run 하나가 새로 판정할 수 있는 pair 수.
 #: 판정은 성공 경로 뒤·격리 경계 안이라 상한을 걸어도 run 결과는 무변이다.
@@ -70,6 +74,10 @@ DEFAULT_MAX_NEW_RELATIONS_PER_RUN = 20
 #: 추출기가 "이 회차가 저 떡밥의 답"이라고 지목해 만든 relation 의 출처
 #: (추출 프롬프트 v10, 2026-12-05). judge 판정(``identity_judge``)과 구별된다.
 RESOLUTION_LINK_SOURCE = "extractor_resolution"
+
+#: 같은 이름 키라서 판정 없이 묶은 relation 의 출처(동명이인 브리프 D1=A,
+#: 2026-12-06). 인물 관찰의 새 relation 은 전부 이것이다.
+SAME_NAME_SOURCE = "same_name"
 
 
 @dataclass(slots=True)
@@ -177,6 +185,8 @@ class CandidateIdentityJudgingService:
             )
         pool = self._same_type_pool(project_id, focal)
         shortlist = self._shortlist(project_id, focal, pool)
+        if focal.candidate_type is AnalysisCandidateType.CHARACTER_OBSERVATION:
+            return self._link_same_name(project_id, focal, shortlist)
 
         judged: list[tuple[str, str]] = []
         reused: list[tuple[str, str]] = []
@@ -246,6 +256,57 @@ class CandidateIdentityJudgingService:
             candidate_type=focal.candidate_type,
             shortlisted_candidate_ids=tuple(c.id for c in shortlist),
             judged_pair_ids=tuple(judged),
+            reused_pair_ids=tuple(reused),
+            group_id=group.group_id if group is not None else None,
+        )
+
+    def _link_same_name(
+        self, project_id: str, focal: AnalysisCandidate,
+        shortlist: tuple[AnalysisCandidate, ...],
+    ) -> CandidateIdentityJudgingResult:
+        """같은 이름 키 = 같은 인물(동명이인 브리프 D1=A, 2026-12-06).
+
+        shortlist 는 이미 이름 키가 같은 후보뿐이라 AI 판정을 부르지 않는다.
+        예산도 쓰지 않는다 — 상한은 과금 보호였다. 저장된 relation 의 판정은 보지
+        않고 묶는다: 이 규칙 이전의 different·uncertain 이 같은 이름을 다시 가르지
+        않게 한다. relation 은 그룹마다 하나만 새로 남긴다(``same_name``) — 그룹은
+        연결 성분이라 하나로 충분하고, 멤버마다 남기면 이름 하나가 O(n²) 행이 된다.
+        모순 표시는 돌리지 않는다 — 인물 그룹은 contradicted 가 되지 않는다.
+        """
+        linked: list[tuple[str, str]] = []
+        reused: list[tuple[str, str]] = []
+        candidate_type = focal.candidate_type
+        for other in shortlist:
+            focal_group = self._group_of(project_id, candidate_type, focal.id)
+            other_group = self._group_of(project_id, candidate_type, other.id)
+            if (
+                focal_group is not None
+                and other_group is not None
+                and focal_group.group_id == other_group.group_id
+            ):
+                continue
+            left, right = normalize_relation_pair(focal.id, other.id)
+            group = self._ensure_same_group(project_id, candidate_type, left, right)
+            if self._groups.get_relation(project_id, candidate_type, left, right) is None:
+                self._groups.record_relation(
+                    project_id=project_id,
+                    candidate_type=candidate_type,
+                    left_candidate_id=left,
+                    right_candidate_id=right,
+                    verdict=IdentityRelationVerdict.SAME,
+                    rationale="같은 이름이다.",
+                    source=SAME_NAME_SOURCE,
+                    group_id=group.group_id,
+                )
+                linked.append((left, right))
+            else:
+                reused.append((left, right))
+        group = self._group_of(project_id, candidate_type, focal.id)
+        return CandidateIdentityJudgingResult(
+            focal_candidate_id=focal.id,
+            candidate_type=candidate_type,
+            shortlisted_candidate_ids=tuple(c.id for c in shortlist),
+            judged_pair_ids=tuple(linked),
             reused_pair_ids=tuple(reused),
             group_id=group.group_id if group is not None else None,
         )
@@ -481,7 +542,4 @@ class CandidateIdentityJudgingService:
 
 
 def _normalized_character_name(candidate: AnalysisCandidate) -> str | None:
-    name = candidate.payload.get("name")
-    if not isinstance(name, str) or not name.strip():
-        return None
-    return normalize_name(name)
+    return character_key(candidate.payload)

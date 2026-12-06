@@ -3,6 +3,7 @@ import unittest
 from services.application.app.analysis.models import AnalysisCandidateType
 from services.application.app.memory.scope import (
     MemoryScope,
+    character_key,
     derive_scope,
     normalize_name,
 )
@@ -32,6 +33,26 @@ class DeriveScopeTest(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertEqual(normalize_name("홍 길동"), "홍길동")
         self.assertNotEqual(normalize_name("홍길동"), normalize_name("홍길순"))
+
+    def test_homonym_tag_extends_the_key(self):
+        """동명이인 브리프 D3=A(2026-12-06). under — 태그를 키에서 빼면 첫 단정이,
+        over — 태그 없는 키를 바꾸면(이관 필요) 둘째 단정이 실패한다."""
+        tagged = derive_scope(
+            CHARACTER, {"name": "홍길동", "observation": "x", "homonym_tag": "형 사"})
+        self.assertEqual(tagged.scope_id, "홍길동#형사")
+        self.assertEqual(
+            derive_scope(CHARACTER, {"name": "홍길동", "observation": "x"}).scope_id,
+            "홍길동",
+        )
+        self.assertEqual(
+            derive_scope(CHARACTER, {"name": "홍길동", "observation": "x",
+                                     "homonym_tag": "  "}).scope_id,
+            "홍길동",
+        )
+        self.assertEqual(
+            character_key({"name": "홍 길동", "homonym_tag": "형사"}),
+            character_key({"name": "홍길동", "homonym_tag": " 형사"}),
+        )
 
     def test_event_has_no_deterministic_scope(self):
         # D2=A: event carries only descriptive text, no entity id.

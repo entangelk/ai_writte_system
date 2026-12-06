@@ -78,6 +78,9 @@ from services.application.app.analysis.identity_groups import (
     CandidateIdentityGroupService,
     IdentityGroupStatus,
 )
+from services.application.app.analysis.identity_judging import (
+    CandidateIdentityJudgingService,
+)
 from services.application.app.analysis.models import (
     AnalysisCandidateStatus, AnalysisCandidateType,
 )
@@ -174,6 +177,17 @@ class GroupNameCorrectionConflict(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class HomonymTagResult:
+    """``candidate_id`` 는 태그가 붙은 새 버전, ``group_id`` 는 그 버전이 이름 키로
+    들어간 그룹(혼자면 ``None``)."""
+
+    original_candidate_id: str
+    candidate_id: str
+    group_id: str | None
+    idempotent_replay: bool
+
+
+@dataclass(frozen=True, slots=True)
 class GroupNameCorrectionResult:
     group_id: str
     group_revision: int
@@ -203,6 +217,60 @@ class CandidateIdentityGroupReviewService:
         self._memory = memory_service
         self._review_queue = review_queue
         self._removal_outbox = removal_outbox
+        # 동명이인 태그 뒤 다시 묶기. 인물은 판정 없이 이름 키로 묶이므로 judge 가
+        # 필요 없다(브리프 D1=A) — 게이트웨이 없는 배포에서도 태그가 동작한다.
+        self._same_name = CandidateIdentityJudgingService(
+            group_service=identity_groups,
+            candidate_repository=analysis_service.repository,
+        )
+
+    async def tag_homonym(
+        self, *, project_id: str, candidate_id: str, homonym_tag: str,
+    ) -> HomonymTagResult:
+        """검토 대기 인물 후보 하나에 동명이인 태그를 붙인다(브리프 D2=C1).
+
+        새 버전은 이름 키가 달라지므로 옛 그룹을 떠나 새 키의 그룹에 든다. 옛 후보는
+        ``superseded`` 라 옛 그룹의 가시 멤버에서 자연히 빠지고(멤버 행은
+        append-only 그대로), 옛 그룹은 revision 을 올려 낡은 승인 요청을 막는다.
+        재시도는 replay 다 — 중간에 끊긴 부수효과(색인·대기열·묶기)는 멱등하게 다시
+        한다(이름 교정의 복구와 같은 모양)."""
+        old_groups = [
+            group for group in self._identity.groups_by_ids(
+                project_id, tuple(
+                    member.group_id for member in self._identity.members_for_candidates(
+                        project_id, (candidate_id,)
+                    )
+                ),
+            )
+            if group.status is not IdentityGroupStatus.CLOSED
+        ]
+        edit = self._analysis.tag_pending_homonym(
+            project_id=project_id, candidate_id=candidate_id,
+            homonym_tag=homonym_tag,
+        )
+        successor = edit.candidate
+        if self._removal_outbox is not None:
+            self._removal_outbox.enqueue_candidate_removed(
+                project_id=project_id, candidate_id=candidate_id
+            )
+            self._removal_outbox.enqueue_candidate_upserted(
+                project_id=project_id, candidate_id=successor.id
+            )
+        self._review_queue.resolve_for_candidate(
+            project_id=project_id, candidate_id=candidate_id
+        )
+        if not edit.idempotent_replay:
+            for group in old_groups:
+                self._identity.bump_revision(project_id, group.group_id)
+        group_id = None
+        if successor.status is AnalysisCandidateStatus.NEEDS_REVIEW:
+            group_id = (await self._same_name.judge_candidate(
+                project_id=project_id, candidate_id=successor.id,
+            )).group_id
+        return HomonymTagResult(
+            original_candidate_id=candidate_id, candidate_id=successor.id,
+            group_id=group_id, idempotent_replay=edit.idempotent_replay,
+        )
 
     def correct_group_name(
         self, *, project_id: str, group_id: str, expected_revision: int,

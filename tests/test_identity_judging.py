@@ -48,6 +48,7 @@ from services.application.app.analysis.models import (
     AnalysisProvenance,
 )
 from services.application.app.analysis.service import InMemoryAnalysisRepository
+from services.application.app.memory.scope import normalize_name
 
 CHARACTER = AnalysisCandidateType.CHARACTER_OBSERVATION
 EVENT = AnalysisCandidateType.EVENT_OBSERVATION
@@ -102,17 +103,33 @@ class _ScriptedRetriever:
         return tuple(by_id[i] for i in wanted if i in by_id)
 
 
+_DEFAULT = object()
+
+
+class _SameTextRetriever:
+    """정규화한 사건 문장이 같은 후보를 고른다.
+
+    판정 규칙(재사용·예산·대표·모순·병합)은 이제 사건·떡밥의 것이다(인물은 판정
+    없이 이름으로 묶는다, 동명이인 브리프 D1=A). 그 셀들은 원래 인물의 "같은
+    이름" shortlist 위에 서 있었으므로 같은 모양의 shortlist 를 사건에 준다."""
+
+    def shortlist(self, *, project_id, candidate, pool):
+        def key(c):
+            return normalize_name(c.payload.get("event", ""))
+        return tuple(c for c in pool if key(c) == key(candidate))
+
+
 def _candidate(
     *,
     candidate_id: str,
     project_id: str = "p1",
     job_id: str = "job-1",
-    candidate_type: AnalysisCandidateType = CHARACTER,
+    candidate_type: AnalysisCandidateType = EVENT,
     payload: dict | None = None,
     status: AnalysisCandidateStatus = AnalysisCandidateStatus.NEEDS_REVIEW,
 ) -> AnalysisCandidate:
     if payload is None:
-        payload = {"name": "Ariel", "observation": "brave"}
+        payload = {"event": "Ariel"}
     return AnalysisCandidate(
         id=candidate_id,
         project_id=project_id,
@@ -141,8 +158,10 @@ class IdentityJudgingTestBase(unittest.TestCase):
         self.repo = InMemoryAnalysisRepository()
 
     def _service(
-        self, judge=None, retriever=None
+        self, judge=None, retriever=_DEFAULT
     ) -> CandidateIdentityJudgingService:
+        if retriever is _DEFAULT:
+            retriever = _SameTextRetriever()
         return CandidateIdentityJudgingService(
             group_service=self.groups,
             candidate_repository=self.repo,
@@ -164,10 +183,10 @@ class IdentityJudgingTestBase(unittest.TestCase):
 
 
 class ShortlistTest(IdentityJudgingTestBase):
-    def test_character_shortlist_uses_normalized_name(self) -> None:
-        focal = _candidate(candidate_id="cand-a", payload={"name": "Ariel", "observation": "x"})
-        same_name = _candidate(candidate_id="cand-b", payload={"name": "  ariel ", "observation": "y"})
-        other_name = _candidate(candidate_id="cand-c", payload={"name": "에리엘", "observation": "z"})
+    def test_shortlist_keeps_only_what_the_retriever_selects(self) -> None:
+        focal = _candidate(candidate_id="cand-a", payload={"event": "Ariel"})
+        same_name = _candidate(candidate_id="cand-b", payload={"event": "  ariel "})
+        other_name = _candidate(candidate_id="cand-c", payload={"event": "에리엘"})
         self._store(focal, same_name, other_name)
         judge = _ScriptedJudge(
             {_pair("cand-a", "cand-b"): IdentityJudgement(IdentityRelationVerdict.UNCERTAIN, "표기만 다름")}
@@ -192,7 +211,10 @@ class ShortlistTest(IdentityJudgingTestBase):
         self.assertEqual(judge.calls, [])
 
     def test_shortlist_is_isolated_by_candidate_type(self) -> None:
-        character = _candidate(candidate_id="cand-a")
+        character = _candidate(
+            candidate_id="cand-a", candidate_type=CHARACTER,
+            payload={"name": "Ariel", "observation": "brave"},
+        )
         event_focal = _candidate(
             candidate_id="cand-b",
             candidate_type=EVENT,
@@ -233,7 +255,7 @@ class ShortlistTest(IdentityJudgingTestBase):
 
     def test_empty_shortlist_is_noop_without_judge(self) -> None:
         focal = _candidate(candidate_id="cand-a")
-        other = _candidate(candidate_id="cand-b", payload={"name": "유나", "observation": "다른 사람"})
+        other = _candidate(candidate_id="cand-b", payload={"event": "유나"})
         self._store(focal, other)
 
         result = self._judge_candidate(self._service(), candidate_id="cand-a")
@@ -259,7 +281,9 @@ class ShortlistTest(IdentityJudgingTestBase):
         )
         self._store(focal, other)
 
-        result = self._judge_candidate(self._service(), candidate_id="cand-a")
+        result = self._judge_candidate(
+            self._service(retriever=None), candidate_id="cand-a"
+        )
 
         self.assertEqual(result.shortlisted_candidate_ids, ())
         self.assertIsNone(result.group_id)
@@ -270,7 +294,7 @@ class ShortlistTest(IdentityJudgingTestBase):
 class JudgementApplicationTest(IdentityJudgingTestBase):
     def test_missing_judge_is_an_explicit_error_only_when_pairs_exist(self) -> None:
         focal = _candidate(candidate_id="cand-a")
-        twin = _candidate(candidate_id="cand-b", payload={"name": " ariel ", "observation": "다른 관찰"})
+        twin = _candidate(candidate_id="cand-b", payload={"event": " ariel "})
         self._store(focal, twin)
 
         with self.assertRaises(IdentityJudgeNotConfigured):
@@ -278,7 +302,7 @@ class JudgementApplicationTest(IdentityJudgingTestBase):
 
     def test_same_verdict_connects_group_members(self) -> None:
         focal = _candidate(candidate_id="cand-a")
-        twin = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 관찰"})
+        twin = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
         self._store(focal, twin)
         judge = _ScriptedJudge(
             {_pair("cand-a", "cand-b"): IdentityJudgement(IdentityRelationVerdict.SAME, "같은 인물 'Ariel'")}
@@ -301,8 +325,8 @@ class JudgementApplicationTest(IdentityJudgingTestBase):
 
     def test_different_and_uncertain_leave_relation_only(self) -> None:
         a = _candidate(candidate_id="cand-a")
-        b = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 인물"})
-        c = _candidate(candidate_id="cand-c", payload={"name": "ARIEL", "observation": "애매함"})
+        b = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
+        c = _candidate(candidate_id="cand-c", payload={"event": "ARIEL"})
         self._store(a, b, c)
         judge = _ScriptedJudge(
             {
@@ -330,7 +354,7 @@ class JudgementApplicationTest(IdentityJudgingTestBase):
 
     def test_invalid_judgement_is_rejected(self) -> None:
         focal = _candidate(candidate_id="cand-a")
-        twin = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 관찰"})
+        twin = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
         self._store(focal, twin)
         judge = _ScriptedJudge(
             {_pair("cand-a", "cand-b"): IdentityJudgement("maybe", "허위 verdict")}  # type: ignore[arg-type]
@@ -343,7 +367,7 @@ class JudgementApplicationTest(IdentityJudgingTestBase):
 
     def test_judge_exception_propagates(self) -> None:
         focal = _candidate(candidate_id="cand-a")
-        twin = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 관찰"})
+        twin = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
         self._store(focal, twin)
         judge = _ScriptedJudge({})
         judge.judge = lambda **_: (_ for _ in ()).throw(RuntimeError("provider boom"))
@@ -353,7 +377,7 @@ class JudgementApplicationTest(IdentityJudgingTestBase):
 
     def test_awaitable_judge_result_is_awaited(self) -> None:
         focal = _candidate(candidate_id="cand-a")
-        twin = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 관찰"})
+        twin = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
         self._store(focal, twin)
         judge = _ScriptedJudge(
             {_pair("cand-a", "cand-b"): IdentityJudgement(IdentityRelationVerdict.SAME, "비동기 판정")},
@@ -370,7 +394,7 @@ class JudgementApplicationTest(IdentityJudgingTestBase):
     def test_relation_source_literal_is_identity_judge(self) -> None:
         # B2 폐쇄(검증 2026-09-03): relation의 source 리터럴은 identity_judge다.
         focal = _candidate(candidate_id="cand-a")
-        twin = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 관찰"})
+        twin = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
         self._store(focal, twin)
         judge = _ScriptedJudge(
             {_pair("cand-a", "cand-b"): IdentityJudgement(IdentityRelationVerdict.UNCERTAIN, "근거 부족")}
@@ -435,7 +459,7 @@ class RunBudgetTest(IdentityJudgingTestBase):
         c = _candidate(candidate_id="cand-c")
         self._store(focal, b, c)
         self.groups.record_relation(
-            project_id="p1", candidate_type=CHARACTER,
+            project_id="p1", candidate_type=EVENT,
             left_candidate_id="cand-a", right_candidate_id="cand-b",
             verdict=IdentityRelationVerdict.DIFFERENT,
             rationale="known", source="identity_judge", group_id=None)
@@ -484,7 +508,7 @@ class GroupRepresentativeTest(IdentityJudgingTestBase):
 
     def _same_name(self, *ids: str) -> tuple[AnalysisCandidate, ...]:
         return tuple(
-            _candidate(candidate_id=i, payload={"name": "Ariel", "observation": i})
+            _candidate(candidate_id=i, payload={"event": "Ariel"})
             for i in ids
         )
 
@@ -552,7 +576,7 @@ class GroupRepresentativeTest(IdentityJudgingTestBase):
         ids = tuple(f"cand-{i:02d}" for i in range(10))
         self._store(*self._same_name(*ids))
         self._seed_group(*ids)
-        focal = _candidate(candidate_id="cand-new", payload={"name": "Ariel", "observation": "새 관찰"})
+        focal = _candidate(candidate_id="cand-new", payload={"event": "Ariel"})
         q1 = _candidate(candidate_id="cand-q1", candidate_type=QUESTION,
                         payload={"question": "게이트의 정체는?"})
         q2 = _candidate(candidate_id="cand-q2", candidate_type=QUESTION,
@@ -563,7 +587,8 @@ class GroupRepresentativeTest(IdentityJudgingTestBase):
             _pair("cand-q1", "cand-q2"): IdentityJudgement(IdentityRelationVerdict.SAME, "같은 떡밥"),
         })
         service = self._service(
-            judge=judge, retriever=_ScriptedRetriever({"cand-q1": ("cand-q2",)}))
+            judge=judge, retriever=_ScriptedRetriever(
+                {"cand-q1": ("cand-q2",), "cand-new": ids}))
         budget = JudgingBudget(2)
 
         self._judge_candidate(service, candidate_id="cand-new", budget=budget)
@@ -576,7 +601,7 @@ class GroupRepresentativeTest(IdentityJudgingTestBase):
 class IdempotencyTest(IdentityJudgingTestBase):
     def test_rerun_reuses_stored_relation_without_rejudging(self) -> None:
         a = _candidate(candidate_id="cand-a")
-        b = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 관찰"})
+        b = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
         self._store(a, b)
         judge = _ScriptedJudge(
             {_pair("cand-a", "cand-b"): IdentityJudgement(IdentityRelationVerdict.SAME, "같은 인물")}
@@ -610,8 +635,8 @@ class IdempotencyTest(IdentityJudgingTestBase):
         # B3 폐쇄(검증 2026-09-03) + 하드닝 #2: relation만 쓰고 죽은 실행 상태에서
         # 재실행하면 judge 재호출 없이 그룹 연결·모순 표시가 다시 일어난다.
         a = _candidate(candidate_id="cand-a")
-        b = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 관찰"})
-        c = _candidate(candidate_id="cand-c", payload={"name": "ARIEL", "observation": "셋째"})
+        b = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
+        c = _candidate(candidate_id="cand-c", payload={"event": "ARIEL"})
         self._store(a, b, c)
         # 죽은 실행: 판정 3행은 저장됐지만 그룹·멤버·모순 표시는 못 한 상태.
         for left, right, verdict, rationale in (
@@ -621,7 +646,7 @@ class IdempotencyTest(IdentityJudgingTestBase):
         ):
             self.groups.record_relation(
                 project_id="p1",
-                candidate_type=CHARACTER,
+                candidate_type=EVENT,
                 left_candidate_id=left,
                 right_candidate_id=right,
                 verdict=verdict,
@@ -653,7 +678,7 @@ class IdempotencyTest(IdentityJudgingTestBase):
 class TransitivityContradictionTest(IdentityJudgingTestBase):
     def _same_name(self, *ids: str) -> tuple[AnalysisCandidate, ...]:
         return tuple(
-            _candidate(candidate_id=i, payload={"name": "Ariel", "observation": i})
+            _candidate(candidate_id=i, payload={"event": "Ariel"})
             for i in ids
         )
 
@@ -667,7 +692,7 @@ class TransitivityContradictionTest(IdentityJudgingTestBase):
         service = self._service(judge=judge)
         self._judge_candidate(service, candidate_id="cand-a")
 
-        c = _candidate(candidate_id="cand-c", payload={"name": "Ariel", "observation": "셋째"})
+        c = _candidate(candidate_id="cand-c", payload={"event": "Ariel"})
         self._store(c)
         judge._table[_pair("cand-b", "cand-c")] = IdentityJudgement(
             IdentityRelationVerdict.SAME, "B=C"
@@ -679,7 +704,7 @@ class TransitivityContradictionTest(IdentityJudgingTestBase):
         # 그룹 대표 규칙(2026-12-05) 이후 같은 그룹 구성원끼리는 새로 판정하지
         # 않는다 — A≠C 는 규칙 이전에 저장된 판정으로 도착한다(재사용 경로).
         self.groups.record_relation(
-            project_id="p1", candidate_type=CHARACTER,
+            project_id="p1", candidate_type=EVENT,
             left_candidate_id="cand-a", right_candidate_id="cand-c",
             verdict=IdentityRelationVerdict.DIFFERENT, rationale="A≠C",
             source="identity_judge",
@@ -738,7 +763,7 @@ class TransitivityContradictionTest(IdentityJudgingTestBase):
     def test_plain_different_pair_never_contradicts(self) -> None:
         # over-strict 방향 — same 성분이 없는 different는 그냥 relation이다.
         a = _candidate(candidate_id="cand-a")
-        b = _candidate(candidate_id="cand-b", payload={"name": "ariel", "observation": "다른 인물"})
+        b = _candidate(candidate_id="cand-b", payload={"event": "ariel"})
         self._store(a, b)
         judge = _ScriptedJudge(
             {_pair("cand-a", "cand-b"): IdentityJudgement(IdentityRelationVerdict.DIFFERENT, "다른 인물")}
@@ -827,6 +852,95 @@ class GroupMergeTest(IdentityJudgingTestBase):
             if g.status is IdentityGroupStatus.OPEN
         ]
         self.assertEqual(len(open_groups), 1)
+
+
+class SameNameCharacterTest(IdentityJudgingTestBase):
+    """동명이인 브리프 D1=A·D3=A(2026-12-06): 인물은 이름 키로 판정 없이 묶는다.
+
+    under — 인물을 판정에 다시 태우면 ``_ScriptedJudge({})`` 가 KeyError 로,
+    태그를 키에서 빼면 동명이인 셀이, 옛 different 를 존중하면 레거시 셀이 실패한다.
+    over — 키 정규화를 빼면 표기 흔들림 셀이, 그룹마다 relation 하나 규칙을 깨면
+    relation 수 셀이 실패한다."""
+
+    @staticmethod
+    def _person(candidate_id, name, tag=None):
+        payload = {"name": name, "observation": candidate_id}
+        if tag is not None:
+            payload["homonym_tag"] = tag
+        return _candidate(candidate_id=candidate_id, candidate_type=CHARACTER,
+                          payload=payload)
+
+    def test_same_name_groups_without_calling_the_judge(self) -> None:
+        self._store(self._person("cand-a", "Ariel"), self._person("cand-b", " ariel "),
+                    self._person("cand-c", "에리엘"))
+
+        result = self._judge_candidate(
+            self._service(judge=_ScriptedJudge({})), candidate_id="cand-a")
+
+        self.assertEqual(result.shortlisted_candidate_ids, ("cand-b",))
+        (group,) = self.groups.list_groups("p1")
+        self.assertEqual(result.group_id, group.group_id)
+        (relation,) = self.groups.list_relations("p1")
+        self.assertEqual(relation.verdict, IdentityRelationVerdict.SAME)
+        self.assertEqual(relation.source, "same_name")
+        self.assertEqual(relation.group_id, group.group_id)
+
+    def test_no_judge_and_no_budget_are_needed(self) -> None:
+        self._store(self._person("cand-a", "Ariel"), self._person("cand-b", "Ariel"))
+
+        result = self._judge_candidate(
+            self._service(), candidate_id="cand-a", budget=JudgingBudget(0))
+
+        self.assertEqual(result.judged_pair_ids, (_pair("cand-a", "cand-b"),))
+        self.assertEqual(len(self.groups.list_groups("p1")), 1)
+
+    def test_homonym_tag_separates_and_normalizes(self) -> None:
+        self._store(
+            self._person("cand-a", "Ariel", "형사"),
+            self._person("cand-b", "Ariel"),
+            self._person("cand-c", "ariel", " 형 사 "),
+        )
+
+        result = self._judge_candidate(self._service(), candidate_id="cand-a")
+
+        self.assertEqual(result.shortlisted_candidate_ids, ("cand-c",))
+        untagged = self._judge_candidate(self._service(), candidate_id="cand-b")
+        self.assertEqual(untagged.shortlisted_candidate_ids, ())
+        self.assertIsNone(untagged.group_id)
+
+    def test_legacy_different_relation_no_longer_splits_or_contradicts(self) -> None:
+        self._store(self._person("cand-a", "Ariel"), self._person("cand-b", "Ariel"),
+                    self._person("cand-c", "Ariel"))
+        self.groups.record_relation(
+            project_id="p1", candidate_type=CHARACTER,
+            left_candidate_id="cand-a", right_candidate_id="cand-b",
+            verdict=IdentityRelationVerdict.DIFFERENT,
+            rationale="이 규칙 이전 판정", source="identity_judge", group_id=None)
+        service = self._service()
+
+        self._judge_candidate(service, candidate_id="cand-a")
+        self._judge_candidate(service, candidate_id="cand-c")
+
+        (group,) = self.groups.list_groups("p1")
+        self.assertEqual(group.status, IdentityGroupStatus.OPEN)
+        self.assertEqual(
+            sorted(m.candidate_id for m in self.groups.list_members("p1", group.group_id)),
+            ["cand-a", "cand-b", "cand-c"],
+        )
+
+    def test_one_new_relation_per_group(self) -> None:
+        ids = ("cand-a", "cand-b", "cand-c", "cand-d")
+        self._store(*(self._person(i, "Ariel") for i in ids))
+        service = self._service()
+
+        for candidate_id in ids:
+            self._judge_candidate(service, candidate_id=candidate_id)
+
+        # 첫 focal 이 b·c·d 를 차례로 잇고(3행), 뒤 focal 은 모두 이미 같은
+        # 그룹이라 새 행이 없다 — 성분 하나에 relation 은 n-1 이다(n² 아님).
+        self.assertEqual(len(self.groups.list_relations("p1")), 3)
+        (group,) = self.groups.list_groups("p1")
+        self.assertEqual(len(self.groups.list_members("p1", group.group_id)), 4)
 
 
 if __name__ == "__main__":

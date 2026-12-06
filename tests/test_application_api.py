@@ -2708,6 +2708,10 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
         # revision·이미 시작된 검토.
         ("/projects/{project_id}/analysis/review-inbox/groups/{group_id}"
          "/correct-name", "post"): {"401", "403", "400", "404", "409", "503"},
+        # 동명이인 태그(2026-12-06, v1.9.11) — 400 인물 외·바뀌는 것 없음,
+        # 409 terminal 후보.
+        ("/projects/{project_id}/analysis/candidates/{candidate_id}/homonym-tag",
+         "post"): {"401", "403", "400", "404", "409", "503"},
     }
 
     def setUp(self):
@@ -2720,7 +2724,8 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
 
     def test_declared_error_statuses_match_the_lock_list(self):
         # 2026-12-04: GET …/run · 2026-12-06: GET …/review-inbox/summary
-        self.assertEqual(len(self.EXPECTED), 27)
+        # · 같은 날 POST …/homonym-tag
+        self.assertEqual(len(self.EXPECTED), 28)
         for (path, method), expected in self.EXPECTED.items():
             with self.subTest(path=path, method=method):
                 self.assertEqual(self._declared(path, method), expected)

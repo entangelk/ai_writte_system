@@ -36,13 +36,33 @@ def normalize_name(name: str) -> str:
     return "".join(name.split()).casefold()
 
 
+#: 이름 키에서 이름과 동명이인 태그를 가르는 구분자. ``normalize_name`` 이 공백만
+#: 지우므로 이름에 ``#`` 이 들어가면 키가 겹칠 수 있다 — 인물 이름에 ``#`` 은 쓰이지
+#: 않는다고 본다.
+HOMONYM_TAG_SEPARATOR = "#"
+
+
+def character_key(payload: Mapping[str, Any]) -> str | None:
+    """인물의 이름 키 — 정체성 그룹·작품 기억 대조가 함께 쓰는 단 하나의 규칙.
+
+    동명이인 브리프(2026-12-06, D3=A): 정규화 이름에 정규화된 ``homonym_tag`` 를
+    붙인다. 태그가 없거나 비어 있으면 이름만이다 — 태그 없는 기존 데이터의 키는
+    그대로다(이관 없음)."""
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    key = normalize_name(name)
+    tag = payload.get("homonym_tag")
+    if isinstance(tag, str) and tag.strip():
+        key += HOMONYM_TAG_SEPARATOR + normalize_name(tag)
+    return key
+
+
 def derive_scope(
     memory_type: AnalysisCandidateType, payload: Mapping[str, Any]
 ) -> MemoryScope | None:
     if memory_type is AnalysisCandidateType.CHARACTER_OBSERVATION:
-        name = payload.get("name")
-        if isinstance(name, str) and name.strip():
-            return MemoryScope(
-                scope_type="character", scope_id=normalize_name(name)
-            )
+        key = character_key(payload)
+        if key is not None:
+            return MemoryScope(scope_type="character", scope_id=key)
     return None
