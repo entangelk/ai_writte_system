@@ -830,7 +830,7 @@ describe("ReviewInbox — 페이지 나누기(SoT v1.9.9)", () => {
   }
 
   it("shows no 더 보기 on the last page", async () => {
-    mockFetch({ body: inboxBody({ next_cursor: null, total_entries: 1 }) });
+    mockFetch({ body: inboxBody({ next_cursor: null }) });
     renderInbox();
     expect(await screen.findByText("서윤")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
@@ -840,16 +840,16 @@ describe("ReviewInbox — 페이지 나누기(SoT v1.9.9)", () => {
     const fetchMock = mockFetch(
       { body: inboxBody({
         items: [lone("c1", "가람"), lone("c2", "나래")],
-        next_cursor: "c2", total_entries: 3,
+        next_cursor: "c2",
       }) },
       // c2 가 다시 오는 경우(앞 그룹 키가 커진 경우)를 흉내 낸다.
       { body: inboxBody({
         items: [lone("c2", "나래"), lone("c3", "다솜")],
-        next_cursor: null, total_entries: 3,
+        next_cursor: null,
       }) },
     );
     renderInbox();
-    expect(await screen.findByText("2 / 3개 표시")).toBeInTheDocument();
+    expect(await screen.findByText("2항목 표시")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
 
@@ -867,21 +867,21 @@ describe("ReviewInbox — 페이지 나누기(SoT v1.9.9)", () => {
     );
     const fetchMock = mockFetch(
       { body: inboxBody({
-        items: many.slice(0, 50), next_cursor: "c049", total_entries: 60,
+        items: many.slice(0, 50), next_cursor: "c049",
         gate_findings: [],
       }) },
       { body: inboxBody({
-        items: many.slice(50), next_cursor: null, total_entries: 60,
+        items: many.slice(50), next_cursor: null,
         gate_findings: [],
       }) },
       { body: { candidate_id: "c000", status: "confirmed", memory_id: "m1", idempotent_replay: false } },
       { body: inboxBody({
-        items: many.slice(1), next_cursor: null, total_entries: 59,
+        items: many.slice(1), next_cursor: null,
         gate_findings: [],
       }) },
     );
     renderInbox();
-    await screen.findByText("50 / 60개 표시");
+    await screen.findByText("50항목 표시");
     await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
     await screen.findByText("인물59");
 

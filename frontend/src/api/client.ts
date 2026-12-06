@@ -1134,10 +1134,9 @@ export interface GateFinding {
 export interface ReviewInboxListResponse {
   project_id: string;
   items: ReviewInboxItem[];
-  /** 다음 페이지 커서. 마지막 페이지면 null(SoT v1.9.9). */
+  /** 다음 페이지 커서. 마지막 페이지면 null(SoT v1.9.9). 전체 항목 수는
+   * 싣지 않는다(v1.9.10 창 스캔) — 개수는 `getReviewInboxSummary`. */
   next_cursor: string | null;
-  /** 커서와 무관한 전체 항목 수 — 그룹 하나 = 1. */
-  total_entries: number;
   gate_findings: GateFinding[];
 }
 

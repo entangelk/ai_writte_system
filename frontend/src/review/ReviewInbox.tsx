@@ -668,7 +668,7 @@ export function ReviewInbox() {
           {data.next_cursor && (
             <div className="row-actions">
               <p className="status-copy">
-                {entries.length} / {data.total_entries}개 표시
+                {entries.length}항목 표시
               </p>
               <button
                 type="button"
