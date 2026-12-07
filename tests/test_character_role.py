@@ -125,8 +125,10 @@ class ExtractorToleratesRoleSlipsTest(unittest.TestCase):
 
     def test_other_stray_candidate_fields_are_still_rejected(self):
         # over-strict: 관용은 role 하나뿐이다 — 후보 키 검사를 통째로 풀면 이 셀이 실패한다.
-        with self.assertRaises(AnalysisExtractionError):
-            _parse_one(_character({"name": "민아", "observation": "o"}, mood="calm"))
+        for top in ({"mood": "calm"}, {"mood": "calm", "role": "lead"}):
+            with self.subTest(top=top):
+                with self.assertRaises(AnalysisExtractionError):
+                    _parse_one(_character({"name": "민아", "observation": "o"}, **top))
 
 
 class KnownNamesLeaveLabelsOutTest(unittest.TestCase):
