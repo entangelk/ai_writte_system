@@ -668,3 +668,41 @@ class WritingGateObservabilityTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(repo.attempts, 1)
         asyncio.run(client.aclose())
+
+
+class GateMessageLanguageTest(unittest.TestCase):
+    """v3 (2026-12-07 적대 원고 시험): 지적 문구 7회 중 3회가 영어·로마자 이름이었고,
+    "마이크로 에비던스" 같은 내부 용어와 맥락에 없는 근거가 나왔다."""
+
+    def test_v3_asks_for_korean_author_facing_messages(self):
+        # under-strict: 규칙을 빼면 실패한다.
+        from services.application.app.writing.gate_prompt import (
+            WRITING_GATE_PROMPT_VERSION, WRITING_GATE_TEMPLATE,
+        )
+        self.assertEqual(WRITING_GATE_PROMPT_VERSION, "writing_gate_v3")
+        for phrase in ("in Korean", "never romanized", "micro evidence",
+                       '"작품 기억"', "do not invent a fact"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, WRITING_GATE_TEMPLATE)
+
+    def test_the_decision_contract_is_unchanged(self):
+        # over-strict: 언어 규칙을 더하며 판정 규칙·JSON 계약을 잃지 않는다.
+        from services.application.app.writing.gate_prompt import WRITING_GATE_TEMPLATE
+        for phrase in ("findings: array of objects with exactly type, severity, "
+                       "message, evidence, recommended_decision",
+                       "block > needs_user_review > retrieve_more > revise > pass",
+                       "quote a short exact excerpt from the candidate in evidence"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, WRITING_GATE_TEMPLATE)
+
+    def test_the_request_carries_the_v3_version(self):
+        provider = _Provider()
+        asyncio.run(_service(provider).evaluate(
+            request=_request(), candidate=_candidate(), package=_package()))
+        self.assertEqual(provider.last_request.messages[0].content.count("in Korean"), 1)
+        self.assertIn('"prompt_version":"writing_gate_v3"',
+                      provider.last_request.messages[1].content)
+
+
+if __name__ == "__main__":
+    unittest.main()

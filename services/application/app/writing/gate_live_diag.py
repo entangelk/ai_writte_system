@@ -21,7 +21,10 @@ from typing import Protocol
 
 from services.application.app.context_search.models import ContextSearchRequest
 from services.application.app.writing.gate import InvalidWritingGateResult
-from services.application.app.writing.gate_prompt import WRITING_GATE_TEMPLATE
+from services.application.app.writing.gate_prompt import (
+    WRITING_GATE_PROMPT_VERSION,
+    WRITING_GATE_TEMPLATE,
+)
 from services.application.app.writing.metering import MeteredCallError
 from services.application.app.writing.models import (
     WritingCandidate,
@@ -239,7 +242,7 @@ def format_diagnosis(
     diagnosis: GateDiagnosis, *,
     request_id: str, project_id: str,
     model: str | None, max_tokens: int | None,
-    prompt_version: str = "writing_gate_v2",
+    prompt_version: str = WRITING_GATE_PROMPT_VERSION,
 ) -> str:
     """Render a diagnosis as operator-terminal text (stdout only).
 
