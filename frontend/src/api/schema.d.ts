@@ -1490,6 +1490,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/storyline/{memory_id}/resolution-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Storyline Resolution Plan */
+        put: operations["put_storyline_resolution_plan_projects__project_id__storyline__memory_id__resolution_plan_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/writing/accept": {
         parameters: {
             query?: never;
@@ -2993,6 +3010,8 @@ export interface components {
             /** Memory Id */
             memory_id: string;
             origin: components["schemas"]["StorylineLocation"] | null;
+            /** Planned Resolution Chapter */
+            planned_resolution_chapter?: number | null;
             resolution?: components["schemas"]["StorylineLocation"] | null;
             /** Text */
             text: string;
@@ -3018,8 +3037,15 @@ export interface components {
             /** Start Offset */
             start_offset: number;
         };
+        /** StorylineResolutionPlan */
+        StorylineResolutionPlan: {
+            /** Planned Resolution Chapter */
+            planned_resolution_chapter: number | null;
+        };
         /** StorylineResponse */
         StorylineResponse: {
+            /** Can Edit Resolution Plans */
+            can_edit_resolution_plans: boolean;
             /** Entries */
             entries: components["schemas"]["StorylineEntry"][];
         };
@@ -10779,6 +10805,87 @@ export interface operations {
                 };
             };
             /** @description Stored draft metadata predates the ordered-unit invariant (or is corrupt). Run scripts/migrate_ordered_units.py; retrying the request alone cannot succeed. The canonical store may also be unreachable or failing; in that case recover it and retry the same request unchanged. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+        };
+    };
+    put_storyline_resolution_plan_projects__project_id__storyline__memory_id__resolution_plan_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorylineResolutionPlan"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorylineResolutionPlan"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The canonical store is unreachable or failing. Recover it and retry the same request; the request itself needs no change. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -39,6 +39,7 @@ class MongoMemoryRepository:
         self._client = client
         self._db = client[db_name]
         self._memories = self._db["memory_entries"]
+        self._resolution_plans = self._db["storyline_resolution_plans"]
         self.ensure_indexes()
 
     @classmethod
@@ -67,6 +68,7 @@ class MongoMemoryRepository:
                 [("project_id", ASCENDING), ("_id", ASCENDING)],
                 name="memory_entries_by_project_id",
             )
+            self._resolution_plans.create_index("project_id", name="resolution_plans_by_project")
         except OperationFailure as exc:
             raise MongoMemoryRepositorySetupError(
                 "failed to create required memory MongoDB indexes"
@@ -137,6 +139,22 @@ class MongoMemoryRepository:
     def purge_project(self, project_id: str) -> None:
         # D8-6b: project 의 memory 전부 파기(직접 project_id 스코프).
         self._memories.delete_many({"project_id": project_id})
+        self._resolution_plans.delete_many({"project_id": project_id})
+
+    def list_resolution_plans(self, project_id: str) -> dict[str, int]:
+        return {doc["_id"]: doc["chapter"] for doc in self._resolution_plans.find(
+            {"project_id": project_id}, {"chapter": 1},
+        )}
+
+    def put_resolution_plan(self, project_id: str, root_id: str, chapter: int | None) -> bool:
+        if chapter is None:
+            removed = self._resolution_plans.delete_one({"_id": root_id, "project_id": project_id})
+            return removed.deleted_count == 1
+        result = self._resolution_plans.update_one(
+            {"_id": root_id}, {"$set": {"project_id": project_id, "chapter": chapter}},
+            upsert=True,
+        )
+        return result.modified_count == 1 or result.upserted_id is not None
 
 
 def _memory_doc(entry: MemoryEntry) -> dict[str, Any]:

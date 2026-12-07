@@ -2330,7 +2330,7 @@ def create_app(
     )
     register_storyline(
         app, core_sot=core_sot, memory=memory, analysis=analysis,
-        identity_groups=identity_groups,
+        identity_groups=identity_groups, activity=activity,
     )
 
     register_observability(

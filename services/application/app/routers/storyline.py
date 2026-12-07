@@ -1,20 +1,28 @@
-"""Read-only projection of approved events and open questions in manuscript order."""
+"""Approved events, open questions and the author's resolution plans."""
 
 from collections import defaultdict
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field, StrictInt
 
+from ..activity.log import ActivityLogService
 from ..analysis.identity_groups import CandidateIdentityGroupService, IdentityRelationVerdict
 from ..analysis.identity_judging import RESOLUTION_LINK_SOURCE
 from ..analysis.models import AnalysisCandidate, AnalysisCandidateStatus, AnalysisCandidateType
 from ..analysis.service import AnalysisService
-from ..api.dependencies import _REQUIRE_PROJECT_OWNER, project_existence_check
-from ..api.errors import _ERRORS_404_MIGRATION, _owned
+from ..api.dependencies import _REQUIRE_PROJECT_OWNER, require_authenticated_user
+from ..api.errors import _ERRORS_404_409, _ERRORS_404_MIGRATION, _owned
 from ..core_sot.service import CoreSotService, DraftOrderIntegrityError, NotFound
 from ..memory.models import MemoryEntry, MemoryStatus
-from ..memory.service import MemoryService
+from ..memory.service import MemoryError, MemoryNotFound, MemoryService
+
+
+PlannedChapter = Annotated[StrictInt, Field(ge=1, le=2**53 - 1)]
+
+
+class StorylineResolutionPlan(BaseModel):
+    planned_resolution_chapter: PlannedChapter | None
 
 
 class StorylineLocation(BaseModel):
@@ -37,10 +45,12 @@ class StorylineEntry(BaseModel):
     answer: str | None = None
     resolution: StorylineLocation | None = None
     chapter_gap: int | None = None
+    planned_resolution_chapter: PlannedChapter | None = None
 
 
 class StorylineResponse(BaseModel):
     entries: list[StorylineEntry]
+    can_edit_resolution_plans: bool
 
 
 def _position(location: StorylineLocation) -> tuple[int, int, int]:
@@ -104,6 +114,7 @@ def _resolution_pairs(
 def _storyline_entry(
     entry: MemoryEntry, locations: dict[str, StorylineLocation],
     pairs: dict[str, list[tuple[AnalysisCandidate, AnalysisCandidate]]],
+    planned_chapter: int | None,
 ) -> StorylineEntry:
     evidence = {ref_id: locations[ref_id] for ref_id in entry.source_ref_ids if ref_id in locations}
 
@@ -135,6 +146,7 @@ def _storyline_entry(
         memory_id=entry.id, kind="event" if event else "open_question",
         text=entry.payload["event" if event else "question"], origin=origin,
         answer=answer, resolution=resolution,
+        planned_resolution_chapter=planned_chapter,
         chapter_gap=(resolution.chapter_position - origin.chapter_position
                      if origin is not None and resolution is not None else None),
     )
@@ -142,25 +154,25 @@ def _storyline_entry(
 
 def register_storyline(
     app: FastAPI, *, core_sot: CoreSotService, memory: MemoryService,
-    analysis: AnalysisService, identity_groups: CandidateIdentityGroupService,
+    analysis: AnalysisService, identity_groups: CandidateIdentityGroupService, activity: ActivityLogService,
 ) -> None:
-    require_project_exists = project_existence_check(core_sot)
-
     @app.get("/projects/{project_id}/storyline", responses=_owned(_ERRORS_404_MIGRATION),
              dependencies=_REQUIRE_PROJECT_OWNER)
-    def get_storyline(project_id: str) -> StorylineResponse:
+    def get_storyline(project_id: str, current=Depends(require_authenticated_user)) -> StorylineResponse:
         try:
-            require_project_exists(project_id)
+            project = core_sot.get_project(project_id=project_id)
         except NotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        editable = not project.archived and project.owner_id == current.id
 
-        memories = [entry for entry in memory.list_memories(project_id=project_id)
+        history = memory.list_memories(project_id=project_id)
+        memories = [entry for entry in history
                     if entry.status is MemoryStatus.CANONICAL and entry.memory_type in (
                         AnalysisCandidateType.EVENT_OBSERVATION,
                         AnalysisCandidateType.OPEN_QUESTION_OBSERVATION,
                     )]
         if not memories:
-            return StorylineResponse(entries=[])
+            return StorylineResponse(entries=[], can_edit_resolution_plans=editable)
         ref_ids = tuple(dict.fromkeys(ref_id for entry in memories for ref_id in entry.source_ref_ids))
         try:
             locations = _storyline_locations(core_sot, project_id, ref_ids)
@@ -171,6 +183,34 @@ def register_storyline(
         pairs = (_resolution_pairs(project_id, analysis, identity_groups)
                  if any("answer" in entry.payload for entry in memories) else {})
 
-        entries = [_storyline_entry(entry, locations, pairs) for entry in memories]
+        plans = memory.planned_resolutions(project_id=project_id, memories=history)
+        entries = [_storyline_entry(entry, locations, pairs, plans.get(entry.id)) for entry in memories]
         entries.sort(key=lambda entry: (_location_order(entry.origin), entry.memory_id))
-        return StorylineResponse(entries=entries)
+        return StorylineResponse(entries=entries, can_edit_resolution_plans=editable)
+
+    @app.put("/projects/{project_id}/storyline/{memory_id}/resolution-plan",
+             responses=_owned(_ERRORS_404_409), dependencies=_REQUIRE_PROJECT_OWNER)
+    def put_storyline_resolution_plan(
+        project_id: str, memory_id: str, body: StorylineResolutionPlan,
+        current=Depends(require_authenticated_user),
+    ) -> StorylineResolutionPlan:
+        try:
+            project = core_sot.get_project(project_id=project_id)
+            if project.archived:
+                raise HTTPException(status_code=409, detail="project is archived")
+            changed = memory.put_planned_resolution(
+                project_id=project_id, memory_id=memory_id,
+                chapter=body.planned_resolution_chapter,
+            )
+        except (NotFound, MemoryNotFound) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except MemoryError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if changed:
+            chapter = body.planned_resolution_chapter
+            activity.record(
+                project_id=project_id, actor_user_id=current.id,
+                action="storyline_resolution_plan_changed", target_type="memory", target_id=memory_id,
+                after=f"{chapter}화" if chapter is not None else "회수 예정 삭제",
+            )
+        return body

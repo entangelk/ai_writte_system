@@ -499,6 +499,15 @@ export function getStoryline(projectId: string): Promise<components["schemas"]["
   return request(`/projects/${encodeURIComponent(projectId)}/storyline`);
 }
 
+export function putStorylineResolutionPlan(
+  projectId: string, memoryId: string, chapter: number | null,
+): Promise<components["schemas"]["StorylineResolutionPlan"]> {
+  return request(`/projects/${encodeURIComponent(projectId)}/storyline/${encodeURIComponent(memoryId)}/resolution-plan`, {
+    method: "PUT",
+    body: JSON.stringify({ planned_resolution_chapter: chapter }),
+  });
+}
+
 // 정본 기억 수동 수정(2026-10-06 오너 결정 B안). append-only — 서버가 새
 // canonical 버전을 발행하고 옛 버전은 superseded 로 보존한다. base_version 는
 // 편집을 시작한 version(낡았으면 409), idempotency_key 는 재시도가 replay 가

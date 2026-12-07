@@ -74,6 +74,19 @@ class MongoMemoryRepositoryTest(unittest.TestCase):
         self._client.drop_database(self._db_name)
         self._client.close()
 
+    def test_resolution_plans_overwrite_clear_and_purge_by_project(self):
+        self.repo.put_resolution_plan("project-1", "question-1", 12)
+        self.repo.put_resolution_plan("project-2", "question-2", 14)
+        self.repo.put_resolution_plan("project-1", "question-1", 3)
+        fresh = MongoMemoryRepository(self._client, db_name=self._db_name)
+        self.assertEqual(fresh.list_resolution_plans("project-1"), {"question-1": 3})
+        fresh.put_resolution_plan("project-1", "question-1", None)
+        self.assertEqual(fresh.list_resolution_plans("project-1"), {})
+        fresh.put_resolution_plan("project-1", "question-1", 9)
+        fresh.purge_project("project-1")
+        self.assertEqual(fresh.list_resolution_plans("project-1"), {})
+        self.assertEqual(fresh.list_resolution_plans("project-2"), {"question-2": 14})
+
     def test_promoted_memory_round_trips_through_fresh_service(self):
         service = MemoryService(self.repo, auto_promotion_threshold=0.5)
         candidate = _candidate(confidence=0.8)

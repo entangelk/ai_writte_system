@@ -37,6 +37,7 @@ export const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   source_ref_created: "출처 연결",
   draft_version_accepted: "생성 결과 반영",
   scene_note_saved: "장면 메모 저장",
+  storyline_resolution_plan_changed: "떡밥 회수 예정 변경",
   // 검토 결정 10
   candidate_promoted: "기억 후보 승격",
   candidate_rejected: "기억 후보 거절",

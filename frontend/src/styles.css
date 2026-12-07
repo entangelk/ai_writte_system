@@ -1341,6 +1341,28 @@ main {
   cursor: pointer;
 }
 
+.storyline-sort,
+.storyline-plan-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.storyline-sort {
+  margin-block-end: var(--space-4);
+}
+
+.storyline-plan-form label {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.storyline-plan-form input {
+  width: 9rem;
+  max-width: 100%;
+}
+
 .memory-history {
   display: grid;
   gap: var(--space-3);

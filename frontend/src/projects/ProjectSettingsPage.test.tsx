@@ -1,20 +1,22 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectSettingsPage } from "./ProjectSettingsPage";
 
 /** 탭이 무엇을 청하든 답한다 — 이 파일이 재는 것은 셸이지 탭 내용이 아니다. */
-function stubFetch(storyline = { entries: [] as unknown[] }) {
-  const fetchMock = vi.fn(async (url: string) => {
+function stubFetch(storyline = { entries: [] as unknown[] }, archived = false) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const body = url.endsWith("/p1")
-      ? { id: "p1", name: "겨울 이야기", archived: false }
+      ? { id: "p1", name: "겨울 이야기", archived }
       : url.includes("/chapters")
         ? { chapters: [] }
       : url.includes("/brief")
         ? { brief: null }
+        : url.endsWith("/resolution-plan")
+        ? JSON.parse(String(init?.body))
         : url.includes("/storyline")
-        ? storyline
+        ? { ...storyline, can_edit_resolution_plans: !archived }
         : url.includes("/memory")
           ? { memory: [] }
           : url.includes("/review")
@@ -94,7 +96,50 @@ describe("ProjectSettingsPage", () => {
     expect(screen.getByRole("link", { name: "재회 원고 열기" })).toHaveAttribute("href", "/projects/p1/drafts/d3");
     expect(screen.getByRole("heading", { name: "회차를 확인할 수 없는 항목" })).toBeInTheDocument();
     expect(screen.getByText("미회수")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /회수 예정/ })).toBeNull();
+    const event = screen.getByText("낯선 사람이 왔다").closest("li")!;
+    expect(within(event).queryByRole("button", { name: /회수 예정/ })).toBeNull();
+  });
+
+  it("reorders saved plans after editing and keeps the original manuscript order available", async () => {
+    const fetchMock = stubFetch({ entries: [
+      { memory_id: "m1", kind: "open_question", text: "편지", origin: null, planned_resolution_chapter: 20 },
+      { memory_id: "m2", kind: "open_question", text: "약속", origin: null, planned_resolution_chapter: 10 },
+      { memory_id: "m3", kind: "event", text: "출발", origin: null, planned_resolution_chapter: null },
+    ] });
+    const user = userEvent.setup();
+    renderSettings("/projects/p1/settings?tab=storyline");
+    await screen.findByText("편지");
+    const rows = () => screen.getAllByRole("listitem").map((item) => within(item).getByText(/^(편지|약속|출발)$/).textContent);
+    expect(rows()).toEqual(["편지", "약속", "출발"]);
+    const sort = screen.getByRole("combobox", { name: "스토리라인 정렬" });
+    await user.selectOptions(sort, "planned");
+    expect(rows()).toEqual(["약속", "편지", "출발"]);
+
+    const letter = within(screen.getByText("편지").closest("li")!);
+    await user.click(letter.getByRole("button", { name: "회수 예정 변경" }));
+    const planned = letter.getByRole("spinbutton", { name: "회수 예정 회차" });
+    await user.clear(planned);
+    await user.type(planned, "5");
+    await user.click(letter.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(rows()).toEqual(["편지", "약속", "출발"]));
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/p1/storyline/m1/resolution-plan",
+      expect.objectContaining({ method: "PUT", body: '{"planned_resolution_chapter":5}' }));
+
+    const moved = within(screen.getByText("편지").closest("li")!);
+    await user.click(moved.getByRole("button", { name: "회수 예정 변경" }));
+    await user.click(moved.getByRole("button", { name: "예정 지우기" }));
+    await waitFor(() => expect(rows()).toEqual(["약속", "편지", "출발"]));
+    await user.selectOptions(sort, "manuscript");
+    expect(rows()).toEqual(["편지", "약속", "출발"]);
+  });
+
+  it("shows the saved plan on an archived project without edit controls", async () => {
+    stubFetch({ entries: [
+      { memory_id: "m1", kind: "open_question", text: "편지", origin: null, planned_resolution_chapter: 20 },
+    ] }, true);
+    renderSettings("/projects/p1/settings?tab=storyline");
+    expect(await screen.findByText("20화 회수 예정")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "회수 예정 변경" })).toBeNull();
   });
 
   it("opens the brief tab by default and switches on click", async () => {

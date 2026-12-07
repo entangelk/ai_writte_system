@@ -119,6 +119,8 @@ _CANONICAL: tuple[ActivityAction, ...] = (
     # 저장 버튼 연타는 handler 의 연타 창이 접는다(값이 같고 5초 안이면 행을 안 남긴다).
     ActivityAction("scene_note_saved", "PUT",
                    "/projects/{project_id}/drafts/{draft_id}/note", "scene_note"),
+    ActivityAction("storyline_resolution_plan_changed", "PUT",
+                   "/projects/{project_id}/storyline/{memory_id}/resolution-plan", "memory"),
 )
 
 #: 검토 결정 15(2026-12-06 동명이인 태그 +1) — 원고가 아니라 **기억을 바꾸는 사용자 판단**.

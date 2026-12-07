@@ -19,7 +19,8 @@ records. Two promotion paths exist:
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any, Mapping, Protocol
+from threading import Lock
+from typing import Any, Callable, Mapping, Protocol
 
 from services.application.app.analysis.models import (
     AnalysisCandidate,
@@ -98,6 +99,8 @@ class InMemoryMemoryRepository:
         self._seq = 0
         self.memories: dict[str, MemoryEntry] = {}
         self._candidate_index: dict[tuple[str, str], str] = {}
+        self._resolution_plans: dict[str, dict[str, int]] = {}
+        self._resolution_plan_lock = Lock()
 
     def next_memory_id(self) -> str:
         self._seq += 1
@@ -162,6 +165,21 @@ class InMemoryMemoryRepository:
             for key, mid in self._candidate_index.items()
             if key[0] != project_id
         }
+        with self._resolution_plan_lock:
+            self._resolution_plans.pop(project_id, None)
+
+    def list_resolution_plans(self, project_id: str) -> dict[str, int]:
+        with self._resolution_plan_lock:
+            return dict(self._resolution_plans.get(project_id, {}))
+
+    def put_resolution_plan(self, project_id: str, root_id: str, chapter: int | None) -> bool:
+        with self._resolution_plan_lock:
+            plans = self._resolution_plans.setdefault(project_id, {})
+            if chapter is None:
+                return plans.pop(root_id, None) is not None
+            changed = plans.get(root_id) != chapter
+            plans[root_id] = chapter
+            return changed
 
 
 class MemoryService:
@@ -656,6 +674,43 @@ class MemoryService:
 
     def list_memories(self, *, project_id: str) -> tuple[MemoryEntry, ...]:
         return self._repo.list_memories_for_project(project_id)
+
+    @staticmethod
+    def _memory_root(
+        entry: MemoryEntry, parent_by_id: Callable[[str], MemoryEntry | None],
+    ) -> str | None:
+        while entry.supersedes is not None:
+            parent = parent_by_id(entry.supersedes)
+            if parent is None or parent.project_id != entry.project_id:
+                return None
+            entry = parent
+        return entry.id
+
+    def planned_resolutions(
+        self, *, project_id: str, memories: tuple[MemoryEntry, ...],
+    ) -> dict[str, int]:
+        plans = self._repo.list_resolution_plans(project_id)
+        if not plans:
+            return {}
+        by_id = {entry.id: entry for entry in memories}
+        found = {}
+        for entry in memories:
+            if (entry.status is MemoryStatus.CANONICAL
+                    and entry.memory_type is AnalysisCandidateType.OPEN_QUESTION_OBSERVATION):
+                root_id = self._memory_root(entry, by_id.get)
+                if root_id is not None and root_id in plans:
+                    found[entry.id] = plans[root_id]
+        return found
+
+    def put_planned_resolution(self, *, project_id: str, memory_id: str, chapter: int | None) -> bool:
+        entry = self._require_memory(project_id, memory_id)
+        if (entry.status is not MemoryStatus.CANONICAL
+                or entry.memory_type is not AnalysisCandidateType.OPEN_QUESTION_OBSERVATION):
+            raise MemoryError("resolution plans require a current approved open question")
+        root_id = self._memory_root(entry, self._repo.get_memory)
+        if root_id is None:
+            raise MemoryError("open question history is incomplete")
+        return self._repo.put_resolution_plan(project_id, root_id, chapter)
 
     def _require_memory(self, project_id: str, memory_id: str) -> MemoryEntry:
         memory = self._repo.get_memory(memory_id)

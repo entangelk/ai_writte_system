@@ -105,14 +105,15 @@ class ActivityActionClassificationTest(unittest.TestCase):
         동명이인 태그(2026-12-06, SoT v1.9.11)가 `candidate_homonym_tagged` 를
         더해 **33** 이다(검토 결정 15) — 같은 모양의 그룹 이름 교정(v1.8.78)이
         기록되는 선례를 따랐다.
+        회수 예정 편집은 계획을 바꾼 사용자 저장으로 1개를 더해 **34**가 됐다.
 
         숫자를 셀에 적는 이유는 범위가 **오너 결정**이기 때문이다. 넓히는 것은
         결정이지 리팩터링이 아니므로, 여기서 눈에 띄게 실패해야 한다.
         """
-        self.assertEqual(len(LOGGED_OPERATIONS), 33)
-        self.assertEqual(len(ACTIVITY_ACTIONS), 33)
+        self.assertEqual(len(LOGGED_OPERATIONS), 34)
+        self.assertEqual(len(ACTIVITY_ACTIONS), 34)
         self.assertEqual(
-            len({action.action for action in ACTIVITY_ACTIONS}), 33,
+            len({action.action for action in ACTIVITY_ACTIONS}), 34,
             "action 리터럴이 중복이다 — 조회 화면이 두 사건을 구분 못 한다",
         )
 

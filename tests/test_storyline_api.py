@@ -70,6 +70,11 @@ class Storyline:
         assert response.status_code == 200, response.text
         return response.json()["entries"]
 
+    def plan(self, memory_id, chapter):
+        return self.client.put(f"/projects/{self.project}/storyline/{memory_id}/resolution-plan", json={
+            "planned_resolution_chapter": chapter,
+        })
+
 
 def test_storyline_sorts_approved_entries_and_keeps_unplaced_evidence():
     """Exclude pending, historical and unrelated entries while preserving approved unplaced ones."""
@@ -121,7 +126,8 @@ def test_storyline_requires_approved_resolution_evidence_and_calculates_gap(same
     canonical = story.candidate(
         closing, (resolution_ref, origin_ref), {"question": "Who?", "answer": "Mina", "horizon": "short"},
     )
-    story.promote(canonical)
+    memory_id = story.promote(canonical)
+    assert story.plan(memory_id, 7).status_code == 200
     (before,) = story.rows()
     assert before["resolution"] is None and before["chapter_gap"] is None
 
@@ -133,7 +139,50 @@ def test_storyline_requires_approved_resolution_evidence_and_calculates_gap(same
     assert after["origin"]["source_ref_id"] == origin_ref
     assert after["resolution"]["source_ref_id"] == resolution_ref
     assert after["chapter_gap"] == (0 if same_chapter else 1)
+    assert after["planned_resolution_chapter"] == 7
     if not same_chapter:
         story.core.reorder_chapters(project_id=story.project, ordered_chapter_ids=(return_chapter.id, chapter.id))
         (reordered,) = story.rows()
         assert reordered["chapter_gap"] == -1
+
+
+def test_plan_persists_for_future_chapters_and_across_memory_edits():
+    """Reject stale and foreign writes while allowing later edits, clearing and archived reads."""
+    story = Storyline()
+    first = story.core.create_chapter(project_id=story.project, title="Opening")
+    second = story.core.create_chapter(project_id=story.project, title="Later")
+    _, snapshot = story.scene(first.id)
+    ref = story.ref(snapshot)
+    question_id = story.promote(story.candidate(snapshot, (ref,), {"question": "Who?"}))
+    event_id = story.promote(story.candidate(snapshot, (ref,), {"event": "Arrival"}))
+    assert story.plan(event_id, 12).status_code == 409
+    for invalid in (0, -1, True, 3.5, "12", 2**53):
+        assert story.plan(question_id, invalid).status_code == 422
+    assert story.plan(question_id, 12).json() == {"planned_resolution_chapter": 12}
+
+    story.core.reorder_chapters(project_id=story.project, ordered_chapter_ids=(second.id, first.id))
+    response = story.client.put(f"/projects/{story.project}/memory/{question_id}", json={
+        "base_version": 1, "idempotency_key": "rename-question", "payload": {"question": "Who arrived?"},
+    })
+    assert response.status_code == 200, response.text
+    latest = response.json()["memory"]["id"]
+    row = next(row for row in story.rows() if row["memory_id"] == latest)
+    assert row["origin"]["chapter_position"] == 2
+    assert row["planned_resolution_chapter"] == 12
+    assert story.plan(question_id, 4).status_code == 409
+    other = story.core.create_project(name="Other project", owner_id=TEST_USER.id)
+    foreign = story.client.put(f"/projects/{other.id}/storyline/{latest}/resolution-plan", json={
+        "planned_resolution_chapter": 4,
+    })
+    assert foreign.status_code == 404
+    assert story.plan(latest, None).json() == {"planned_resolution_chapter": None}
+    assert story.plan(latest, None).status_code == 200
+    assert story.plan(latest, 5).json() == {"planned_resolution_chapter": 5}
+    assert story.plan(latest, 5).status_code == 200
+    events = story.client.get(f"/projects/{story.project}/activity").json()["events"]
+    assert sorted(event["after"] for event in events
+                  if event["action"] == "storyline_resolution_plan_changed") == ["12화", "5화", "회수 예정 삭제"]
+    assert story.memory.get_memory(project_id=story.project, memory_id=latest).version == 2
+    story.core.archive_project(project_id=story.project)
+    assert story.plan(latest, 6).status_code == 409
+    assert next(row for row in story.rows() if row["memory_id"] == latest)["planned_resolution_chapter"] == 5
