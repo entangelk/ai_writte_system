@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectSettingsPage } from "./ProjectSettingsPage";
 
 /** 탭이 무엇을 청하든 답한다 — 이 파일이 재는 것은 셸이지 탭 내용이 아니다. */
-function stubFetch() {
+function stubFetch(storyline = { entries: [] as unknown[] }) {
   const fetchMock = vi.fn(async (url: string) => {
     const body = url.endsWith("/p1")
       ? { id: "p1", name: "겨울 이야기", archived: false }
@@ -13,6 +13,8 @@ function stubFetch() {
         ? { chapters: [] }
       : url.includes("/brief")
         ? { brief: null }
+        : url.includes("/storyline")
+        ? storyline
         : url.includes("/memory")
           ? { memory: [] }
           : url.includes("/review")
@@ -52,7 +54,7 @@ afterEach(() => {
  * 중 수시로 드나드는 작업 흐름이라 설정이 아니다(오너 결정).
  */
 describe("ProjectSettingsPage", () => {
-  it("gathers the four occasional screens under one tab bar", async () => {
+  it("gathers the occasional screens under one tab bar", async () => {
     stubFetch();
     renderSettings();
 
@@ -62,12 +64,37 @@ describe("ProjectSettingsPage", () => {
     expect(tabs).toEqual([
       "작품 정보·개요",
       "작품 기억",
+      "스토리라인",
       "원고 내보내기",
       "활동 타임라인",
     ]);
     expect(screen.queryByRole("tab", { name: "검토함" })).toBeNull();
     expect(screen.getByRole("link", { name: "← 원고 작업 공간" }))
       .toHaveAttribute("href", "/projects/p1");
+  });
+
+  it("opens the storyline tab and shows located, recovered, and unplaced items", async () => {
+    const origin = {
+      chapter_id: "c1", chapter_title: "첫 만남", chapter_position: 1,
+      draft_id: "d1", scene_title: "새벽", scene_position: 1, quote: "문이 열렸다",
+    };
+    const resolution = { ...origin, chapter_position: 3, draft_id: "d3", scene_title: "재회" };
+    stubFetch({ entries: [
+      { memory_id: "m1", kind: "event", text: "낯선 사람이 왔다", origin },
+      { memory_id: "m2", kind: "open_question", text: "누가 문을 열었을까?", origin,
+        answer: "경비원", resolution, chapter_gap: 2 },
+      { memory_id: "m3", kind: "open_question", text: "편지는 어디에?", origin: null },
+    ] });
+    renderSettings("/projects/p1/settings?tab=storyline");
+
+    expect(await screen.findByRole("heading", { name: "1화 · 첫 만남" })).toBeInTheDocument();
+    expect(screen.getByText("낯선 사람이 왔다")).toBeInTheDocument();
+    expect(screen.getByText("3화에서 회수 · 2화 뒤")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("1장면 · 재회"));
+    expect(screen.getByRole("link", { name: "재회 원고 열기" })).toHaveAttribute("href", "/projects/p1/drafts/d3");
+    expect(screen.getByRole("heading", { name: "회차를 확인할 수 없는 항목" })).toBeInTheDocument();
+    expect(screen.getByText("미회수")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /회수 예정/ })).toBeNull();
   });
 
   it("opens the brief tab by default and switches on click", async () => {

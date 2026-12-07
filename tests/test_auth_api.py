@@ -2304,8 +2304,9 @@ class CombinedBoundaryMatrixTest(unittest.TestCase):
         # 검토함 페이지 나누기(2026-12-06, SoT v1.9.9)의 개수 GET 이 project tier
         # 에 1경로를 더해 84/115 가 됐다.
         # 동명이인 태그(2026-12-06, SoT v1.9.11)의 POST 가 85/116 을 만들었다.
-        self.assertEqual(len(by_tier["project"]), 85)
-        self.assertEqual(len(tiers), 116)
+        # 스토리라인 조회(2026-12-08, SoT v1.9.17)가 86/117 을 만든다.
+        self.assertEqual(len(by_tier["project"]), 86)
+        self.assertEqual(len(tiers), 117)
         # A project tier derived from dependencies must coincide with the path
         # shape; the reverse direction is locked by ProjectAuthorizationTest.
         for path, method in by_tier["project"]:

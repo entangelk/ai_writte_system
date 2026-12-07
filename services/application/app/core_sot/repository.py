@@ -202,6 +202,14 @@ class CoreSotRepository(Protocol):
 
     def get_source_ref(self, source_ref_id: str) -> SourceRef | None: ...
 
+    def source_refs_by_ids(
+        self, project_id: str, source_ref_ids: tuple[str, ...],
+    ) -> tuple[SourceRef, ...]: ...
+
+    def snapshot_draft_ids(
+        self, project_id: str, snapshot_ids: tuple[str, ...],
+    ) -> dict[str, str]: ...
+
     def list_source_refs(
         self, *, project_id: str, snapshot_id: str
     ) -> tuple[SourceRef, ...]: ...

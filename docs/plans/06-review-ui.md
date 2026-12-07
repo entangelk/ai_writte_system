@@ -21,7 +21,7 @@ AI가 만든 구조화 기억과 Gate finding을 사용자가 이해하고 승�
 후속 범위:
 
 - 관계 graph visualization
-- 완전한 사건 timeline 편집기
+- 완전한 사건 timeline 편집기. 읽기 전용 회차별 사건·떡밥은 [스토리라인 탭](storyline-timeline-decisions.md)에서 조회한다.
 - bulk review와 복잡한 merge
 - style/voice 관리 콘솔
 - 자동 canon 승격

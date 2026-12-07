@@ -153,6 +153,25 @@ class _MongoContractMixin:
         draft = self.service.create_draft(project_id=project.id, title="Episode 1")
         return project, draft
 
+    def test_source_refs_with_drafts_include_historical_refs_and_exclude_foreign_refs(self):
+        project, draft = self._project_and_draft()
+        other_project, other_draft = self._project_and_draft()
+        refs = []
+        for owner, source in ((project, draft), (other_project, other_draft)):
+            old = self.service.save_draft(
+                project_id=owner.id, draft_id=source.id, raw_text="Old text", idempotency_key="first",
+            )
+            refs.append(self.service.create_source_ref(
+                project_id=owner.id, snapshot_id=old.snapshot.id, start_offset=0, end_offset=3,
+            ))
+            self.service.save_draft(
+                project_id=owner.id, draft_id=source.id, raw_text="New text", idempotency_key="second",
+            )
+
+        self.assertEqual(self.service.source_refs_with_drafts(
+            project_id=project.id, source_ref_ids=(refs[0].id, refs[1].id, "missing"),
+        ), ((refs[0], draft.id),))
+
     def test_chapter_scene_migration_preserves_graph_and_is_a_noop_on_rerun(self):
         project, legacy = self._project_and_draft()
         raw_text = "Mongo 원문\r\n\r\nbyte 보존.  \n"

@@ -1872,6 +1872,7 @@ from .routers.context_search import register_context_search
 from .routers.drafts import register_drafts
 from .routers.health import register_health
 from .routers.memory import register_memory
+from .routers.storyline import register_storyline
 from .routers.notes import register_notes
 from .routers.observability import register_observability
 from .routers.projects import register_projects
@@ -2326,6 +2327,10 @@ def create_app(
     # ``canonical_memory_edited`` 한 행 때문에 든다.
     register_memory(
         app, core_sot=core_sot, memory=memory, activity=activity,
+    )
+    register_storyline(
+        app, core_sot=core_sot, memory=memory, analysis=analysis,
+        identity_groups=identity_groups,
     )
 
     register_observability(

@@ -549,6 +549,20 @@ class InMemoryCoreSotRepository:
     def get_source_ref(self, source_ref_id: str) -> SourceRef | None:
         return self.source_refs.get(source_ref_id)
 
+    def source_refs_by_ids(
+        self, project_id: str, source_ref_ids: tuple[str, ...],
+    ) -> tuple[SourceRef, ...]:
+        return tuple(ref for ref_id in source_ref_ids
+                     if (ref := self.source_refs.get(ref_id)) is not None
+                     and ref.project_id == project_id)
+
+    def snapshot_draft_ids(
+        self, project_id: str, snapshot_ids: tuple[str, ...],
+    ) -> dict[str, str]:
+        return {snapshot_id: snapshot.draft_id for snapshot_id in snapshot_ids
+                if (snapshot := self.snapshots.get(snapshot_id)) is not None
+                and snapshot.project_id == project_id}
+
     def list_source_refs(
         self, *, project_id: str, snapshot_id: str
     ) -> tuple[SourceRef, ...]:
@@ -1514,6 +1528,18 @@ class CoreSotService:
         if source_ref is None or source_ref.project_id != project_id:
             raise NotFound("source_ref not found")
         return source_ref
+
+    def source_refs_with_drafts(
+        self, *, project_id: str, source_ref_ids: tuple[str, ...],
+    ) -> tuple[tuple[SourceRef, str], ...]:
+        if not source_ref_ids:
+            return ()
+        refs = self._repo.source_refs_by_ids(project_id, source_ref_ids)
+        draft_ids = self._repo.snapshot_draft_ids(
+            project_id, tuple(dict.fromkeys(ref.snapshot_id for ref in refs)),
+        )
+        return tuple((ref, draft_ids[ref.snapshot_id]) for ref in refs
+                     if ref.snapshot_id in draft_ids)
 
     def list_source_refs(
         self, *, project_id: str, snapshot_id: str

@@ -1473,6 +1473,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/storyline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Storyline */
+        get: operations["get_storyline_projects__project_id__storyline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/writing/accept": {
         parameters: {
             query?: never;
@@ -2961,6 +2978,50 @@ export interface components {
             start_offset: number;
             /** Text */
             text: string;
+        };
+        /** StorylineEntry */
+        StorylineEntry: {
+            /** Answer */
+            answer?: string | null;
+            /** Chapter Gap */
+            chapter_gap?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "event" | "open_question";
+            /** Memory Id */
+            memory_id: string;
+            origin: components["schemas"]["StorylineLocation"] | null;
+            resolution?: components["schemas"]["StorylineLocation"] | null;
+            /** Text */
+            text: string;
+        };
+        /** StorylineLocation */
+        StorylineLocation: {
+            /** Chapter Id */
+            chapter_id: string;
+            /** Chapter Position */
+            chapter_position: number;
+            /** Chapter Title */
+            chapter_title: string;
+            /** Draft Id */
+            draft_id: string;
+            /** Quote */
+            quote: string;
+            /** Scene Position */
+            scene_position: number;
+            /** Scene Title */
+            scene_title: string;
+            /** Source Ref Id */
+            source_ref_id: string;
+            /** Start Offset */
+            start_offset: number;
+        };
+        /** StorylineResponse */
+        StorylineResponse: {
+            /** Entries */
+            entries: components["schemas"]["StorylineEntry"][];
         };
         /** TagHomonymRequest */
         TagHomonymRequest: {
@@ -10651,6 +10712,73 @@ export interface operations {
                 };
             };
             /** @description The canonical store is unreachable or failing. Recover it and retry the same request; the request itself needs no change. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+        };
+    };
+    get_storyline_projects__project_id__storyline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorylineResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Stored draft metadata predates the ordered-unit invariant (or is corrupt). Run scripts/migrate_ordered_units.py; retrying the request alone cannot succeed. The canonical store may also be unreachable or failing; in that case recover it and retry the same request unchanged. */
             503: {
                 headers: {
                     [name: string]: unknown;

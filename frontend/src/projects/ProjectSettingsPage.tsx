@@ -4,6 +4,7 @@ import { ProjectOverview } from "./ProjectOverview";
 import { ProjectExportPanel } from "./ProjectExportPanel";
 import { ActivityTimelinePage } from "./ActivityTimelinePage";
 import { CanonicalMemoryPage } from "./CanonicalMemoryPage";
+import { StorylinePage } from "./StorylinePage";
 import {
   ApiError,
   archiveProject,
@@ -16,6 +17,7 @@ import {
 const TABS = [
   { id: "brief", label: "작품 정보·개요" },
   { id: "memory", label: "작품 기억" },
+  { id: "storyline", label: "스토리라인" },
   { id: "export", label: "원고 내보내기" },
   { id: "activity", label: "활동 타임라인" },
 ] as const;
@@ -152,6 +154,7 @@ export function ProjectSettingsPage() {
           archived={project?.archived ?? false}
         />
       )}
+      {activeTab === "storyline" && <StorylinePage key={projectId} projectId={projectId} />}
       {activeTab === "export" && <ProjectExportPanel projectId={projectId} />}
       {activeTab === "activity" && <ActivityTimelinePage />}
 

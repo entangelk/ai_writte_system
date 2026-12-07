@@ -705,6 +705,21 @@ class MongoCoreSotRepository:
         doc = self._source_refs.find_one({"_id": source_ref_id})
         return _to_source_ref(doc) if doc else None
 
+    def source_refs_by_ids(
+        self, project_id: str, source_ref_ids: tuple[str, ...],
+    ) -> tuple[SourceRef, ...]:
+        return tuple(_to_source_ref(doc) for doc in self._source_refs.find(
+            {"project_id": project_id, "_id": {"$in": list(source_ref_ids)}},
+        ))
+
+    def snapshot_draft_ids(
+        self, project_id: str, snapshot_ids: tuple[str, ...],
+    ) -> dict[str, str]:
+        return {doc["_id"]: doc["draft_id"] for doc in self._snapshots.find(
+            {"project_id": project_id, "_id": {"$in": list(snapshot_ids)}},
+            {"draft_id": 1},
+        )}
+
     def list_source_refs(
         self, *, project_id: str, snapshot_id: str
     ) -> tuple[SourceRef, ...]:
