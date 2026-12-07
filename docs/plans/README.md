@@ -148,6 +148,7 @@
 | 문서 | 무엇 | 상태 |
 |---|---|---|
 | [`06-review-ui.md`](06-review-ui.md) | 후보 검토와 프로젝트 메모리 관리 UI | 이행됨 |
+| [`storyline-timeline-decisions.md`](storyline-timeline-decisions.md) | 회차순 사건·떡밥 조회 및 회수 계획 범위 | Proposed |
 | [`06-review-inbox-backend-decisions.md`](06-review-inbox-backend-decisions.md) | Review Inbox 백엔드 착수 | Resolved |
 | [`06-review-inbox-affordances-decisions.md`](06-review-inbox-affordances-decisions.md) | Review Inbox 액션 어포던스 | Resolved |
 | [`06-candidate-state-transition-decisions.md`](06-candidate-state-transition-decisions.md) | candidate 상태 전이 | Resolved |
