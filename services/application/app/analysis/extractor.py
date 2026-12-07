@@ -25,7 +25,10 @@ from services.application.app.analysis.prompt_templates import (
     PromptTemplateError,
     PromptTemplateService,
 )
-from services.application.app.analysis.schema import validate_candidate_payload
+from services.application.app.analysis.schema import (
+    CHARACTER_ROLES,
+    validate_candidate_payload,
+)
 from services.application.app.analysis.schema import InvalidAnalysisPayload
 from services.application.app.core_sot.models import SourceRef
 from services.application.app.writing.json_extract import strip_code_fence
@@ -272,6 +275,7 @@ def _candidate_draft(
 ) -> AnalysisCandidateDraft:
     if not isinstance(item, Mapping):
         raise AnalysisExtractionError("candidate must be an object")
+    item = _with_role_in_payload(item)
     _require_fields(
         item,
         {
@@ -312,6 +316,33 @@ def _candidate_draft(
         ),
         resolves_candidate_id=resolves,
     )
+
+
+def _with_role_in_payload(item: Mapping[str, Any]) -> Mapping[str, Any]:
+    """역할(v11)은 AI 참고값이다 — 자리나 값이 틀렸다고 회차 분석을 실패시키지 않는다.
+
+    v1.9.14 30화 실측: 모델이 ``role`` 을 payload 가 아니라 후보 옆에 적어 후보
+    키 검사에 걸렸고, 회차 27개 중 11개가 repair 를 한 번 더 불렀다(v10 은 30개
+    중 0~1). 후보 옆의 ``role`` 은 인물 payload 안으로 옮긴다(payload 에 이미
+    있으면 그쪽을 쓴다). 닫힌 넷 밖의 값이나 인물이 아닌 후보의 role 은 버린다.
+    """
+    top_role = item.get("role")
+    payload = item.get("payload")
+    if "role" not in item and not (
+        isinstance(payload, Mapping) and "role" in payload
+    ):
+        return item
+    is_character = item.get("candidate_type") == (
+        AnalysisCandidateType.CHARACTER_OBSERVATION.value)
+    fixed = {key: value for key, value in item.items() if key != "role"}
+    if not isinstance(payload, Mapping):
+        return fixed
+    role = payload.get("role", top_role)
+    payload = {key: value for key, value in payload.items() if key != "role"}
+    if is_character and isinstance(role, str) and role in CHARACTER_ROLES:
+        payload["role"] = role
+    fixed["payload"] = payload
+    return fixed
 
 
 def _split_resolution(

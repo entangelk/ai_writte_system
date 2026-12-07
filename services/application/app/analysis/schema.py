@@ -35,11 +35,13 @@ _OPTIONAL_FIELDS: Mapping[AnalysisCandidateType, tuple[str, ...]] = {
     AnalysisCandidateType.OPEN_QUESTION_OBSERVATION: ("horizon", "answer"),
 }
 
+#: 인물 역할 — 주연 · 조연 · 단역 · 엑스트라.
+CHARACTER_ROLES = frozenset({"lead", "supporting", "minor", "extra"})
+
 #: 닫힌 값만 받는 선택 필드. 자유 문자열이면 타임라인 분류가 흐려진다.
 _ENUM_FIELDS: Mapping[str, frozenset[str]] = {
     "horizon": frozenset({"long", "short"}),
-    # 주연 · 조연 · 단역 · 엑스트라
-    "role": frozenset({"lead", "supporting", "minor", "extra"}),
+    "role": CHARACTER_ROLES,
 }
 
 

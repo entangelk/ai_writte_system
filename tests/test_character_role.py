@@ -11,7 +11,10 @@
 import json
 import unittest
 
-from services.application.app.analysis.extractor import parse_analysis_extraction
+from services.application.app.analysis.extractor import (
+    AnalysisExtractionError,
+    parse_analysis_extraction,
+)
 from services.application.app.analysis.known_names import (
     CHARACTER_LABEL_WORDS,
     ProjectKnownCharacterNames,
@@ -78,6 +81,52 @@ class CharacterRolePayloadTest(unittest.TestCase):
         }]}, ensure_ascii=False)
         (draft,) = parse_analysis_extraction(content, source_refs=(_REF,))
         self.assertEqual(draft.payload["role"], "lead")
+
+
+def _parse_one(candidate):
+    content = json.dumps({"candidates": [candidate]}, ensure_ascii=False)
+    (draft,) = parse_analysis_extraction(content, source_refs=(_REF,))
+    return draft
+
+
+def _character(payload, **top):
+    return {"candidate_type": "character_observation",
+            "provenance": "source_observed", "confidence": 0.9,
+            "source_anchors": [{"source_ref_index": 0}], "payload": payload, **top}
+
+
+class ExtractorToleratesRoleSlipsTest(unittest.TestCase):
+    """v1.9.14 30화 실측: 모델이 role 을 후보 옆에 적어 회차 27개 중 11개가 repair 를
+    한 번 더 불렀다(v10 은 30개 중 0~1). 역할은 참고값이라 회차를 실패시키지 않는다."""
+
+    def test_a_role_beside_the_payload_moves_into_it(self):
+        # under-strict: 옮기지 않으면 후보 키 검사가 응답 전체를 거절한다.
+        draft = _parse_one(_character({"name": "민아", "observation": "o"}, role="lead"))
+        self.assertEqual(draft.payload["role"], "lead")
+
+    def test_the_payload_role_wins_over_one_beside_it(self):
+        draft = _parse_one(_character(
+            {"name": "민아", "observation": "o", "role": "minor"}, role="lead"))
+        self.assertEqual(draft.payload["role"], "minor")
+
+    def test_an_unknown_role_is_dropped_not_fatal(self):
+        for bad in ("antagonist", "주연", "", 3, ["lead"], None):
+            with self.subTest(role=bad):
+                draft = _parse_one(_character(
+                    {"name": "민아", "observation": "o", "role": bad}))
+                self.assertEqual(dict(draft.payload), {"name": "민아", "observation": "o"})
+
+    def test_a_role_on_a_non_character_is_dropped(self):
+        draft = _parse_one({
+            "candidate_type": "event_observation", "provenance": "source_observed",
+            "confidence": 0.9, "source_anchors": [{"source_ref_index": 0}],
+            "payload": {"event": "e", "role": "lead"}, "role": "lead"})
+        self.assertEqual(dict(draft.payload), {"event": "e"})
+
+    def test_other_stray_candidate_fields_are_still_rejected(self):
+        # over-strict: 관용은 role 하나뿐이다 — 후보 키 검사를 통째로 풀면 이 셀이 실패한다.
+        with self.assertRaises(AnalysisExtractionError):
+            _parse_one(_character({"name": "민아", "observation": "o"}, mood="calm"))
 
 
 class KnownNamesLeaveLabelsOutTest(unittest.TestCase):
