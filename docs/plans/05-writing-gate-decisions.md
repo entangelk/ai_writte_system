@@ -88,3 +88,24 @@ WritingCandidate를 LLM으로 `do_not_use`/POV/continuity 검증할 때 사용�
 7. parser: 잘못된 JSON/미지원 literal/누락 필드/빈 provider 응답은 성공으로 위장하지 않는다.
 8. project isolation: cross-project 입력은 provider 호출 전에 거부한다.
 9. HTTP: 정상 200, 미구성 503, project 없음 404, invalid input 400, malformed/provider fault 502, provider timeout 504. Candidate는 아직 비영속 inline 입력이라 별도 candidate-not-found 분기는 없다.
+
+## 게이트 판정 보강안 (2026-12-07, 제안)
+
+API 골든 셋에서 D2를 켜자 지정 근거 포함이 4/10에서 10/10으로 늘었다. 정상 원고 오탐은 3/5에서 1/5로 줄었지만, 승급이 명시된 정상 원고는 같은 승인 기억을 받은 두 방식 모두 `revise`였다. D2는 위반 5건의 대상 문장을 모두 짚었고, 그중 2건에 기대한 `revise`보다 강한 `block`을 반환했다. 현재 프롬프트는 명시적 금지나 POV 위반에 `block`을 사용하도록 지시한다. 서버는 `continuity` finding의 `recommended_decision=block`도 받아 전체 판정에 반영한다. 각 사례는 한 번씩 평가했으므로 표본 밖 효과는 아직 측정하지 않았다. [작업 로그 §11](../daily_logs/2026-12-07/work_log.md#11-정상-대조군-포함-게이트-api-골든-셋)
+
+### 적용 순서와 검증
+
+1. 프롬프트에 승인 기억과 원고 속 주장이 같은 시점과 관점에 해당하는지 비교하도록 명시한다. 원고에 승급이나 소속 변경이 설명되면 과거 기록과 양립할 수 있다. 회상은 회상 시점에 맞추고 인물의 진술은 서술이 확정한 사실과 구별한다. 같은 시점에 사실이 충돌하고 수정 가능하면 `revise`다. 명시적인 금지와 POV 위반은 `block` 규칙을 적용한다. [현재 프롬프트](../../services/application/app/writing/gate_prompt.py)
+2. 프롬프트 비교에서는 D2와 각 사례의 문맥을 고정한다. [API 골든 셋](../../tests/fixtures/writing_gate_api_goldens.json)의 기존 10건을 각 버전에서 3회씩 실행하고, 명시적 금지·POV 위반과 근거 부족 대조군을 추가한다. 판정, 대상 문장 지적 여부, 정상 오탐, HTTP·JSON 오류를 따로 센다. 같은 프로젝트의 호출은 순차 실행한다. 검증 목표는 정상 승급 `pass`, 실제 연속성 위반 `revise`, 명시적 금지·POV 위반 `block`, 근거 부족 `retrieve_more`다.
+3. 재시험에서도 `continuity + block`이 반복되면 서버 처리 방식을 결정한다. 서버 처리 변경을 택하면 HTTP 응답·수정 루프의 양방향 회귀를 앞서 작성한다. 잘못 강해진 `continuity` 판정이 자동 수정으로 이어지지 않는 경우, 기존 `continuity + revise`가 수정 가능하게 남는 경우, 명시적인 금지·POV `block`이 함께 있을 때 우선하는 경우를 확인한다. [현재 파서](../../services/application/app/writing/gate.py) · [수정 루프](../../services/application/app/writing/revise_gate.py)
+
+### `continuity + block`이 반복될 때의 선택지
+
+| 선택지 | 설명 | 장점 | 단점 |
+|---|---|---|---|
+| 프롬프트로 처리 | 지시문을 보강하고 API 결과로 판단한다 | 변경이 작고 게이트의 의미 판단을 그대로 활용한다 | 모델이 같은 조합을 내면 서버가 다시 `block`으로 판정한다 |
+| `needs_user_review`로 조정 | 서버가 유효한 `continuity + block` finding을 검토 요청으로 낮춘다 | 근거를 작가에게 보존하고 자동 수정이 열리지 않도록 한다 | 검토 요청이 늘 수 있으며 기존 API 동작이 바뀐다 |
+| `revise`로 조정 | 서버가 해당 finding을 수정 권고로 바꾼다 | 명백한 연속성 위반을 수정 흐름에 연결한다 | 근거가 모호한 finding에도 자동 수정이 걸릴 수 있다 |
+| 형식 오류로 거부 | 서버가 해당 조합을 잘못된 게이트 결과로 처리한다 | 허용 조합을 분명히 강제한다 | 사용자는 지적 근거 대신 오류를 받는다 |
+
+프롬프트를 먼저 비교한다. 문제가 반복될 때는 `needs_user_review`를 우선 제안한다. 서버에서 판정을 바꾸는 안은 API와 수정 루프의 동작을 바꾸므로 오너 결정 뒤 계약에 반영한다. JSON 오류의 원인과 복구 정책은 별도로 다룬다.
