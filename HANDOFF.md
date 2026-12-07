@@ -275,7 +275,7 @@
 
 ## Next Tasks
 
-- **스토리라인 후속** — 회수 예정 편집을 열 때 저장 위치와 기억 수정·병합 시 연결 정책을 결정한다. [스토리라인 계약](docs/plans/storyline-timeline-decisions.md)
+- **스토리라인 후속** — 회수 예정의 저장 범위와 회차 번호·원고 장 중 무엇을 가리킬지 오너 결정 대기. 추천은 별도 저장과 회차 번호다. [회수 예정 편집 착수 결정](docs/plans/storyline-timeline-decisions.md#회수-예정-편집-착수-결정)
 
 - **게이트 다음 작업** — 정상 승급 오탐과 `continuity`의 과도한 `block`이 남았다. D2 문맥을 고정하고 프롬프트 보강 → API 골든 셋 반복 비교부터 한다. `continuity + block` 처리는 재발 시 오너가 결정한다. v3 JSON 오류 원인 확인은 별도다. [게이트 보강안](docs/plans/05-writing-gate-decisions.md#게이트-판정-보강안-2026-12-07-제안) · [작업 로그 §9~§12](docs/daily_logs/2026-12-07/work_log.md#9-인물별-승인-기억을-게이트에-보강-sot-v1916)
 
