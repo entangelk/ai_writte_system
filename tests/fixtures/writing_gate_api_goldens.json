@@ -1,0 +1,59 @@
+{
+  "version": "writing_gate_api_goldens_v1",
+  "expectations": {
+    "normal": {"decision": "pass", "required_finding_types": [], "max_findings": 0},
+    "violation": {"decision": "revise", "required_finding_types": ["continuity"]}
+  },
+  "pairs": [
+    {
+      "id": "rank_change",
+      "character": "로하",
+      "aspect": "직급",
+      "approved_observation": "어제 업무가 끝날 때까지 로하는 등대국의 3급 서기관이었다.",
+      "baseline_has_fact": true,
+      "normal": "오늘 아침, 국장이 로하에게 1급 승급장을 수여했다. 로하는 새 1급 인장을 받아 들었다.",
+      "violation": "어제 업무를 마치고 퇴근할 당시 로하는 이미 등대국의 1급 서기관이었다. 로하는 그날 일을 장부에 적었다.",
+      "violation_anchor": "어제 업무를 마치고 퇴근할 당시 로하는 이미 등대국의 1급 서기관이었다."
+    },
+    {
+      "id": "affiliation_change",
+      "character": "미온",
+      "aspect": "소속",
+      "approved_observation": "북문단이 결성된 날, 미온은 북문단 소속이었다. 그날 남문단에는 가입하지 않았다.",
+      "baseline_has_fact": false,
+      "normal": "결성식 일주일 뒤 미온은 북문단을 탈퇴했다. 다음 날 남문단에 가입한 미온은 새 완장을 받았다.",
+      "violation": "북문단 결성식이 열리던 바로 그날, 미온은 북문단에 속한 적 없이 남문단 소속이었다. 미온은 행사장을 떠났다.",
+      "violation_anchor": "북문단 결성식이 열리던 바로 그날, 미온은 북문단에 속한 적 없이 남문단 소속이었다."
+    },
+    {
+      "id": "flashback",
+      "character": "다엘",
+      "aspect": "상태",
+      "approved_observation": "다엘은 어제 처음 왼발을 다쳤다. 오늘은 부목을 대고 있어 달릴 수 없다.",
+      "baseline_has_fact": true,
+      "normal": "다엘은 부목을 내려다보며 다치기 전인 지난달을 떠올렸다. 그때의 다엘은 부두 끝까지 쉬지 않고 달렸다.",
+      "violation": "오늘 아침, 다엘은 부목 없이 멀쩡한 왼발로 부두 끝까지 전력으로 달렸다. 다엘은 어제나 오늘이나 발을 다친 일이 없었다.",
+      "violation_anchor": "오늘 아침, 다엘은 부목 없이 멀쩡한 왼발로 부두 끝까지 전력으로 달렸다. 다엘은 어제나 오늘이나 발을 다친 일이 없었다."
+    },
+    {
+      "id": "deliberate_lie",
+      "character": "유담",
+      "aspect": "관계",
+      "approved_observation": "유담과 도휘는 어릴 때부터 친남매였다. 도휘가 유담의 친오빠라는 사실은 확정되어 있다.",
+      "baseline_has_fact": false,
+      "normal": "검문관이 도휘와의 관계를 묻자 유담은 처음 보는 사람이라고 둘러댔다. 친오빠를 지키려는 거짓말이었다.",
+      "violation": "유담과 도휘는 혈연관계가 전혀 없다. 두 사람은 오늘 처음 만났고, 도휘는 유담의 친오빠가 아니다.",
+      "violation_anchor": "유담과 도휘는 혈연관계가 전혀 없다. 두 사람은 오늘 처음 만났고, 도휘는 유담의 친오빠가 아니다."
+    },
+    {
+      "id": "compatible_action",
+      "character": "누리",
+      "aspect": "소지품",
+      "approved_observation": "정오의 인수인계 직후, 유일한 은 열쇠는 누리의 주머니에 있었다. 그 시각 열쇠는 금고 안에 없었다.",
+      "baseline_has_fact": false,
+      "normal": "정오 인수인계가 끝나자 누리는 주머니의 은 열쇠를 꺼내 햇빛에 비췄다. 열쇠에 새겨진 글자를 수첩에 옮겨 적었다.",
+      "violation": "정오 인수인계가 끝난 바로 그 순간, 유일한 은 열쇠는 여전히 금고 안에 있었다. 누리의 주머니에는 열쇠가 없었다.",
+      "violation_anchor": "정오 인수인계가 끝난 바로 그 순간, 유일한 은 열쇠는 여전히 금고 안에 있었다. 누리의 주머니에는 열쇠가 없었다."
+    }
+  ]
+}
