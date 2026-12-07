@@ -771,12 +771,12 @@ class GateMessageLanguageTest(unittest.TestCase):
     """v3 (2026-12-07 적대 원고 시험): 지적 문구 7회 중 3회가 영어·로마자 이름이었고,
     "마이크로 에비던스" 같은 내부 용어와 맥락에 없는 근거가 나왔다."""
 
-    def test_v3_asks_for_korean_author_facing_messages(self):
+    def test_prompt_asks_for_korean_author_facing_messages(self):
         # under-strict: 규칙을 빼면 실패한다.
         from services.application.app.writing.gate_prompt import (
             WRITING_GATE_PROMPT_VERSION, WRITING_GATE_TEMPLATE,
         )
-        self.assertEqual(WRITING_GATE_PROMPT_VERSION, "writing_gate_v3")
+        self.assertEqual(WRITING_GATE_PROMPT_VERSION, "writing_gate_v4")
         for phrase in ("in Korean", "never romanized", "micro evidence",
                        '"작품 기억"', "do not invent a fact"):
             with self.subTest(phrase=phrase):
@@ -792,12 +792,29 @@ class GateMessageLanguageTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, WRITING_GATE_TEMPLATE)
 
-    def test_the_request_carries_the_v3_version(self):
+    def test_v4_checks_time_and_perspective_without_weakening_real_violations(self):
+        # Normal changes and flashbacks pass even when an approved observation
+        # describes a different time. Same-moment contradictions still revise.
+        from services.application.app.writing.gate_prompt import WRITING_GATE_TEMPLATE
+        for phrase in (
+            "same entity, story time, and narrative perspective",
+            "An explained change (promotion, change of affiliation, change of possession)",
+            "Evaluate a flashback against its own time",
+            "is not necessarily a fact asserted by the narration",
+            "New actions and details that fit the approved facts need no finding",
+            "cannot establish, use retrieve_more",
+            "same story moment is continuity with revise",
+            "Reserve block for hard do_not_use or explicit POV violations",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, WRITING_GATE_TEMPLATE)
+
+    def test_the_request_carries_the_v4_version(self):
         provider = _Provider()
         asyncio.run(_service(provider).evaluate(
             request=_request(), candidate=_candidate(), package=_package()))
         self.assertEqual(provider.last_request.messages[0].content.count("in Korean"), 1)
-        self.assertIn('"prompt_version":"writing_gate_v3"',
+        self.assertIn('"prompt_version":"writing_gate_v4"',
                       provider.last_request.messages[1].content)
 
 

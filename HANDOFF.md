@@ -50,7 +50,7 @@
 
 - **성공한 원고의 재분석(v1.8.77).** 첫 job은 accept와 공유하는 `analyze:{snapshot_id}`다. 이미 `succeeded`이면 집필 화면이 확인을 묻고, 예를 누른 새 의도만 `reanalyze:{snapshot_id}:{UUID}` job을 만든다. 실패 job은 기존 같은 job retry다. 후보 거절은 job 상태를 바꾸지 않는다. [`05-writing-accept-decisions.md`](docs/plans/05-writing-accept-decisions.md) 참조.
 
-정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.9.18**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
+정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.9.19**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
 
 - **배포되는 앱이 둘이다.** `/admin` **19 operation**은 포트를 게시하지 않는 `admin` compose 서비스가 서빙하고 도달 경로는 nginx `location /api/admin/` 하나다. 제품 앱에는 그 route가 **없으므로** LAN에서 치면 가드가 아니라 **라우터가 404**다. `create_app()` 은 **118 operation 합집합**이고 테스트·경계 행렬·`dump_openapi.py`(= 프론트 `schema.d.ts`)가 전부 그것을 쓴다 — 브라우저는 nginx 뒤에서 한 origin만 보므로 **계약은 하나여야 한다**. 세 factory(`create_app`·`create_product_app`·`create_admin_app`)는 **한 함수 본문**이고 플래그로만 갈린다. 가드 [`test_admin_surface_separation.py`](tests/test_admin_surface_separation.py).
 - **operation tier = 전체 118 · project 87 · admin 19**([`test_auth_api.py`](tests/test_auth_api.py) 의 tier 핀이 정본 — 줄 번호는 움직인다).
@@ -275,7 +275,7 @@
 
 ## Next Tasks
 
-- **게이트 다음 작업** — 정상 승급 오탐과 `continuity`의 과도한 `block`이 남았다. D2 문맥을 고정하고 프롬프트 보강 → API 골든 셋 반복 비교부터 한다. `continuity + block` 처리는 재발 시 오너가 결정한다. v3 JSON 오류 원인 확인은 별도다. [게이트 보강안](docs/plans/05-writing-gate-decisions.md#게이트-판정-보강안-2026-12-07-제안) · [작업 로그 §9~§12](docs/daily_logs/2026-12-07/work_log.md#9-인물별-승인-기억을-게이트에-보강-sot-v1916)
+- **게이트 후속** — 근거 부족 대조군에서 `retrieve_more` 판정이 남았다. `continuity + block` 서버 처리는 재발 증거 뒤 오너가 결정한다. 출력 형식 오류의 원인은 별도다. [게이트 비교와 남은 검증](docs/plans/05-writing-gate-decisions.md#적용-결과-2026-12-08)
 
 > **★ 다음 작업자에게 — "남은 일"은 이 절에만 있지 않다(2026-09-07 실수 기록).** 오너가 *"남은 거 뭐지?"* 라고 물었을 때 이 번호 목록만 세어 답했다가 **랜딩 페이지 기획을 통째로 빠뜨렸다.** 이 파일은 남은 일을 **세 곳**에 나눠 싣는다 — ① 이 번호 목록(착수 순서) ② 위 "열린 것"의 **⚠️ 오너 결정 표**(막힌 것 — 병목은 여기 산다) ③ 같은 절의 **🔧 미수리 표**(아는 결함). 셀 때는 `grep -n '^## ' HANDOFF.md` 로 **절부터 뽑고**, 답할 때 **집계 범위를 함께 말한다.**
 >

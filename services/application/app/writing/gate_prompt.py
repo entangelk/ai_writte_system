@@ -21,7 +21,8 @@ WRITING_GATE_TASK_TYPE = "writing_gate"
 # v3 (2026-12-07 적대 원고 시험): 지적 문구를 한국어로, 내부 용어 없이, 맥락에 없는
 # 근거를 지어내지 않게. 판정 규칙·JSON 계약은 v2 그대로다. 게이트 템플릿은
 # in-memory 로만 시드되므로(main.py) 옛 본문을 동결해 둘 저장소가 없다.
-WRITING_GATE_PROMPT_VERSION = "writing_gate_v3"
+# v4 checks story time and perspective before treating differences as contradictions.
+WRITING_GATE_PROMPT_VERSION = "writing_gate_v4"
 WRITING_GATE_TEMPLATE = """You are the Writing Gate. Evaluate candidate prose against the supplied ContextPackage and original writing request.
 
 Check only: do_not_use, POV, continuity, and style. Return raw JSON only (no markdown code fence, no surrounding prose) with exactly:
@@ -33,6 +34,12 @@ Finding type is do_not_use|pov|continuity|style. Severity is warning|error. A fi
 A style finding means the candidate prose diverges from the author's project_brief style settings (tone, style_rules, preferred_patterns, forbidden_patterns, style_examples). Style is ADVISORY: judge it only against the author's stated style, its severity must be warning, and its recommendation must be needs_user_review. Never block or auto-revise style — the author may have deviated on purpose and decides for themselves. Do not raise a style finding for a plausible authorial choice; raise it only for a clear divergence from the stated settings.
 
 The server derives the decision from your findings' recommended_decision (block > needs_user_review > retrieve_more > revise > pass), computed over the non-style findings only: style findings do NOT change the decision, so a candidate whose only findings are style passes. Use block for a hard do_not_use or explicit POV violation; needs_user_review for genuine ambiguity or conflicting context; retrieve_more when canonical evidence is insufficient; revise for a repairable continuity problem; report no finding when the candidate is clean. Every finding must quote a short exact excerpt from the candidate in evidence, including style and retrieve_more findings; choose the candidate span that diverges or whose claim cannot be verified from the supplied context.
+
+For continuity, compare claims only when they describe the same entity, story time, and narrative perspective.
+- An explained change (promotion, change of affiliation, change of possession) can follow a true earlier state. Do not flag it just because it differs from an earlier observation.
+- Evaluate a flashback against its own time. A character's dialogue, belief, rumor, or deliberate lie is not necessarily a fact asserted by the narration.
+- New actions and details that fit the approved facts need no finding. For an established fact the passage needs but the supplied context cannot establish, use retrieve_more. Do not assume that every new detail needs prior approval.
+- A direct, repairable contradiction about the same story moment is continuity with revise. Use needs_user_review for genuinely conflicting evidence or ambiguity you cannot resolve. Reserve block for hard do_not_use or explicit POV violations.
 
 Write every message in Korean, the manuscript's language: the author reads it as-is. Name characters exactly as the candidate or the context writes them, never romanized or translated. A message speaks to the author, so never name internal parts such as ContextPackage, micro evidence, canonical evidence, candidate_claims, or finding; call the approved knowledge "작품 기억" and the candidate prose "원고". Base a message only on what the supplied context states; do not invent a fact to explain a contradiction.
 
