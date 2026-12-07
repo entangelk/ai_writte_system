@@ -87,7 +87,7 @@
 | [`character-same-name-homonym-decisions.md`](character-same-name-homonym-decisions.md) | 같은 이름의 인물 관찰은 같은 사람으로 묶고, 동명이인은 태그로 가른다(오너 방향 2026-12-06) — 적용 방식·태그 주체·저장 위치 | **Resolved**(D1 A · D2 C — C1 구현 v1.9.11, C2 대기 · D3 A) |
 | [`event-question-judging-cost-decisions.md`](event-question-judging-cost-decisions.md) | 사건·떡밥 판정이 화당 시간의 2/3 — 떡밥 판정 끄기·동시 호출·shortlist 축소 중 무엇을 하나(v1.9.11 코퍼스) | **Resolved**(B 떡밥 판정 끄기 + "?" 도움말, v1.9.12) |
 | [`character-label-name-branch-decisions.md`](character-label-name-branch-decisions.md) | 추출기가 인물을 이름 대신 `주인공` 같은 호칭으로 적고, 기존 이름 목록이 그것을 굳힌다(v1.9.12 코퍼스 9화) — 어디서 막나 | **Resolved** — B + 인물 역할 태그(2026-12-07, v1.9.14) |
-| [`writing-gate-memory-coverage-decisions.md`](writing-gate-memory-coverage-decisions.md) | 게이트가 질의(지시문) 상위 8개 작품 기억만 봐서 원고에만 나온 조연의 위반을 놓친다(2026-12-07 적대 원고 시험) — 무엇을 싣나 | **Proposed**(추천 D 원고 인물별 기억 + D2-a 원고와 가까운 순 k=3) |
+| [`writing-gate-memory-coverage-decisions.md`](writing-gate-memory-coverage-decisions.md) | 게이트가 질의(지시문) 상위 8개 작품 기억만 봐서 원고에만 나온 조연의 위반을 놓친다(2026-12-07 적대 원고 시험) — 무엇을 싣나 | **Partially Resolved** — D1=D 원고 인물별 기억(2026-12-07) · **D2 Open**(인물별 고르는 규칙 — 임베딩 유사도 우려로 재검토) |
 | [`analysis-run-async-job-decisions.md`](analysis-run-async-job-decisions.md) | 분석 실행·최종 저장을 비동기 잡으로 — 분석 1건이 대부분 프록시 100초 초과(범위·잡 상태 위치·중단 잡·API·최종 저장·과금) | **구현 완료 — D1~D6 전부 A**(2026-12-04, SoT v1.9.2) |
 
 ### Phase 3 — 파생 색인
