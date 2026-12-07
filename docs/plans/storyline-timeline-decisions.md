@@ -1,6 +1,6 @@
 # 스토리라인 타임라인 착수 결정
 
-상태 `Implemented (A)` · 2026-12-08
+상태: `Implemented (A)` · 2026-12-08
 
 [정본과 문서 우선순위](../system-contract-sot.md#문서-우선순위) · [기존 검토 UI 범위](06-review-ui.md) · [타임라인 구상](../daily_logs/2026-12-05/work_log.md#next-steps)
 

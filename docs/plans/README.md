@@ -6,7 +6,7 @@
 
 서비스 경계와 확정된 계약을 먼저 볼 때는 [`../system-contract-sot.md`](../system-contract-sot.md)를 정본 SoT로 사용한다. 이 인덱스는 Phase별 세부 계획과 **모든 착수 결정 브리프**를 찾는 자리다.
 
-> **브리프를 찾고 있다면 아래 "전체 인덱스"에서 트랙으로 좁힌다.** 이 디렉터리의 대다수(154개 중 130개)는
+> **브리프를 찾고 있다면 아래 "전체 인덱스"에서 트랙으로 좁힌다.** 이 디렉터리의 대다수(155개 중 131개)는
 > `*-decisions.md` 착수 결정 브리프이며, **오너 결정의 근거 기록**이다. 파일명 접두 체계는 이미 무너져
 > 있고(`00`~`07` 계열 + 접두 없는 최근 것들) 파일명만으로는 트랙을 알 수 없다 — 그래서 아래는 **접두가
 > 아니라 트랙으로** 묶었다. 디렉터리 재편은 아직 결정되지 않은 별개 사안이다(HANDOFF 추적 부채).
@@ -148,7 +148,7 @@
 | 문서 | 무엇 | 상태 |
 |---|---|---|
 | [`06-review-ui.md`](06-review-ui.md) | 후보 검토와 프로젝트 메모리 관리 UI | 이행됨 |
-| [`storyline-timeline-decisions.md`](storyline-timeline-decisions.md) | 회차순 사건·떡밥 조회 및 회수 계획 범위 | 조회 구현됨 |
+| [`storyline-timeline-decisions.md`](storyline-timeline-decisions.md) | 회차순 사건·떡밥 조회 및 회수 계획 범위 | Implemented (A) |
 | [`06-review-inbox-backend-decisions.md`](06-review-inbox-backend-decisions.md) | Review Inbox 백엔드 착수 | Resolved |
 | [`06-review-inbox-affordances-decisions.md`](06-review-inbox-affordances-decisions.md) | Review Inbox 액션 어포던스 | Resolved |
 | [`06-candidate-state-transition-decisions.md`](06-candidate-state-transition-decisions.md) | candidate 상태 전이 | Resolved |
