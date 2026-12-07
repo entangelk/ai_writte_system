@@ -644,6 +644,30 @@ def estimate_rendered_item_tokens(
     )
 
 
+def canonical_memory_item(entry: MemoryEntry) -> ContextItem:
+    """Render approved memory with the same origin and budget as search hits."""
+    text = derive_memory_index_text(entry.memory_type, entry.payload)
+    return ContextItem(
+        need=ContextNeed.CANONICAL_MEMORY,
+        status=ContextItemStatus.CANONICAL,
+        text=text,
+        pointer=IndexPointer(
+            project_id=entry.project_id,
+            collection=MEMORIES_COLLECTION,
+            document_id=entry.id,
+            version_id=str(entry.version),
+            content_hash="",
+        ),
+        # Memories have their own version authority, independent of snapshots.
+        snapshot_id="",
+        sot_reloaded=True,
+        token_estimate=estimate_rendered_item_tokens(
+            text=text, status=ContextItemStatus.CANONICAL
+        ),
+        source_ref_ids=entry.source_ref_ids,
+    )
+
+
 class ContextSearchService:
     def __init__(
         self,
@@ -728,6 +752,7 @@ class ContextSearchService:
                 budget_excluded=budget_excluded,
             ),
             project_brief=self._load_project_brief(request.project_id),
+            context_budget=request.context_budget,
         )
 
     def _load_project_brief(self, project_id: str):
@@ -873,7 +898,7 @@ class ContextSearchService:
                 ),
                 (),
             )
-        items = tuple(self._item_from_memory(step.need, entry) for entry in entries)
+        items = tuple(canonical_memory_item(entry) for entry in entries)
         return (
             SearchStepTrace(
                 step_id=step.step_id,
@@ -885,38 +910,6 @@ class ContextSearchService:
                 failure=None,
             ),
             items,
-        )
-
-    def _item_from_memory(
-        self, need: ContextNeed, entry: MemoryEntry
-    ) -> ContextItem:
-        # The memory store is the authority (there is no source-block snapshot),
-        # so the pointer names the memory collection/version and the Gate
-        # re-validates against the store, not a SOT snapshot (D3/D4). Text uses
-        # the same projection as the vector index (derive_memory_index_text) for
-        # a stable rendering. snapshot_id/content_hash/sot_reloaded are required
-        # ContextItem fields but inert here: the Gate's origin branch
-        # (pointer.collection == MEMORIES_COLLECTION) bypasses the source-block
-        # _gate_stale_findings that would otherwise read them.
-        text = derive_memory_index_text(entry.memory_type, entry.payload)
-        pointer = IndexPointer(
-            project_id=entry.project_id,
-            collection=MEMORIES_COLLECTION,
-            document_id=entry.id,
-            version_id=str(entry.version),
-            content_hash="",
-        )
-        return ContextItem(
-            need=need,
-            status=ContextItemStatus.CANONICAL,
-            text=text,
-            pointer=pointer,
-            snapshot_id="",
-            sot_reloaded=True,
-            token_estimate=estimate_rendered_item_tokens(
-                text=text, status=ContextItemStatus.CANONICAL
-            ),
-            source_ref_ids=entry.source_ref_ids,
         )
 
     def _run_candidate_memory_step(

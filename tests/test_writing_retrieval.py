@@ -272,6 +272,7 @@ class MergeContextPackagesTest(unittest.TestCase):
         # retained when budget remains; current is evicted only by the global cap.
         self.assertEqual(merged.macro_items, ())
         self.assertEqual(merged.token_estimate_total, 7)
+        self.assertEqual(merged.context_budget, ContextBudget(max_tokens=7))
 
 
 class _Reviser:

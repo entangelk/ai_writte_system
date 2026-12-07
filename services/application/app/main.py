@@ -1134,7 +1134,7 @@ def _build_writing_retrieval_planner(provider):
 
 
 def _default_writing_gate_service(
-    *, provider: LLMProvider | None = None,
+    *, provider: LLMProvider | None = None, memory: MemoryService | None = None,
 ) -> WritingGateService | None:
     base_url = os.environ.get("LLM_GATEWAY_BASE_URL")
     if not base_url:
@@ -1158,6 +1158,7 @@ def _default_writing_gate_service(
         gate_provider, prompt_templates=prompt_templates,
         model=os.environ.get("LLM_GATEWAY_MODEL") or None,
         max_tokens=int(os.environ.get("WRITING_GATE_MAX_TOKENS", "1024")),
+        memory=memory,
     )
 
 
@@ -2114,7 +2115,7 @@ def create_app(
     writing_generation_jobs = (
         writing_generation_job_service or _default_writing_generation_job_service()
     )
-    writing_gate = writing_gate_service or _default_writing_gate_service()
+    writing_gate = writing_gate_service or _default_writing_gate_service(memory=memory)
     # R-a (오너 2026-07-31): 창·토큰 계수는 **앱 수명 동안 한 번씩만** 묻는다. 여기서 만들어야
     # 캐시가 요청 간에 살아남는다 — 요청마다 만들면 매 요청에 왕복이 두 번 붙는다.
     model_capabilities = _default_model_capabilities()

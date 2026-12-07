@@ -11,6 +11,7 @@ from services.application.app.analysis.prompt_templates import (
     PromptTemplateService,
 )
 from services.application.app.context_search.models import (
+    ContextBudget,
     BUDGET_EXCLUDED_REASON,
     MACRO_NEEDS,
     ContextItem,
@@ -307,4 +308,5 @@ def merge_context_packages(
             item for item in delta.prior_memories if item not in base.prior_memories
         ),
         status=base.status,
+        context_budget=ContextBudget(max_tokens=max_tokens),
     )

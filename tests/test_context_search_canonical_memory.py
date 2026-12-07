@@ -177,7 +177,9 @@ class CanonicalMemoryStepTest(unittest.TestCase):
 
     def test_canonical_memory_lands_in_micro_with_memory_pointer(self):
         memory = self._seed()
-        package = asyncio.run(_service(memory).build_context_package(_request()))
+        request = _request()
+        package = asyncio.run(_service(memory).build_context_package(request))
+        self.assertEqual(package.context_budget, request.context_budget)
         # micro only — canonical_memory is not a MACRO need.
         self.assertEqual(package.macro_items, ())
         ids = {item.pointer.document_id for item in package.micro_evidence}

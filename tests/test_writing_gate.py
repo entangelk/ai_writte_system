@@ -2,21 +2,27 @@
 
 import asyncio
 import json
+import os
 import unittest
+from dataclasses import replace
+from unittest.mock import patch
 
 import httpx
 
+from services.application.app.analysis.models import AnalysisCandidateType, AnalysisProvenance
 from services.application.app.analysis.prompt_templates import (
     InMemoryPromptTemplateRepository, PromptTemplateService,
 )
 from services.application.app.context_search.models import (
-    ContextPackage, ContextSearchErrorType, ContextSearchPurpose,
+    ContextBudget, ContextPackage, ContextSearchErrorType, ContextSearchPurpose,
 )
 from services.application.app.context_search.service import (
-    ContextSearchBudgetExceeded, ContextSearchFailed,
+    ContextSearchBudgetExceeded, ContextSearchFailed, canonical_memory_item,
 )
 from services.application.app.core_sot.service import CoreSotService, InMemoryCoreSotRepository
 from services.application.app.main import create_app
+from services.application.app.memory.models import MemoryEntry, MemoryStatus, PromotionMode
+from services.application.app.memory.service import InMemoryMemoryRepository, MemoryService
 from services.application.app.writing.gate import (
     InvalidWritingGateResult, WritingGateError, WritingGateService,
     parse_writing_gate_result,
@@ -93,10 +99,72 @@ class _Provider:
             finish_reason="stop", usage=TokenUsage(1, 1))
 
 
-def _service(provider):
+def _service(provider, **kwargs):
     templates = PromptTemplateService(InMemoryPromptTemplateRepository())
     seed_writing_gate_template(templates)
-    return WritingGateService(provider, prompt_templates=templates)
+    return WritingGateService(provider, prompt_templates=templates, **kwargs)
+
+
+class GateCharacterMemoryTest(unittest.TestCase):
+    @staticmethod
+    def memory(memory_id, name, observation, **payload):
+        return MemoryEntry(
+            id=memory_id, project_id="p1", memory_type=AnalysisCandidateType.CHARACTER_OBSERVATION,
+            status=MemoryStatus.CANONICAL, provenance=AnalysisProvenance.SOURCE_OBSERVED,
+            confidence=1.0, source_ref_ids=(),
+            payload={"name": name, "observation": observation, **payload},
+            version=1, analysis_job_id="job", source_candidate_id=memory_id,
+            promotion_mode=PromotionMode.MANUAL, applied_threshold=None,
+        )
+
+    @staticmethod
+    def render(candidate, package, *records):
+        repository = InMemoryMemoryRepository()
+        for record in records:
+            repository.put_memory(record)
+        provider = _Provider()
+        gate = _service(provider, memory=MemoryService(repository))
+        asyncio.run(gate.evaluate(request=_request(), candidate=candidate, package=package))
+        return json.loads(provider.last_request.messages[1].content)["context_package"]
+
+    def test_matches_names_and_particles_without_leaking_unrelated_memories(self):
+        """Under: omitted matches or duplicate evidence. Over: prefix and stale hits."""
+        base = self.memory("base", "서린", "기존 검색 근거")
+        base_item = canonical_memory_item(base)
+        package = replace(_package(), micro_evidence=(base_item,),
+                          token_estimate_total=base_item.token_estimate,
+                          context_budget=ContextBudget(250))
+        text = self.render(_candidate(text="서 린은 조용했다. 아린에게 건넸다. 진우석은 떠났다."),
+            package, base,
+            self.memory("doctor", "아린", "의사 근거", homonym_tag="의사", aspect="직업"),
+            self.memory("guard", "아린", "경비 근거", homonym_tag="경비", role="extra"),
+            self.memory("extra", "서린", "이전 소속"),
+            self.memory("prefix", "진우", "접두 일치 금지"),
+            replace(self.memory("stale", "서린", "대체된 근거"), status=MemoryStatus.SUPERSEDED),
+            replace(self.memory("foreign", "서린", "외부 근거"), project_id="p2"))
+        for expected in ("의사 근거", "경비 근거", "이전 소속", "기존 검색 근거"):
+            self.assertEqual(text.count(expected), 1)
+        for excluded in ("접두 일치 금지", "대체된 근거", "외부 근거"):
+            self.assertNotIn(excluded, text)
+
+    def test_budget_spreads_across_characters_and_keeps_untagged_memory(self):
+        """Under: one person/aspect fills budget. Over: a fitting untagged item is lost."""
+        voice = self.memory("a", "아린", "첫 말투", aspect="말투")
+        same_aspect = self.memory("b", "아린", "둘 말투", aspect="말투")
+        untagged = self.memory("c", "아린", "옛 소속")
+        supporting = self.memory("d", "서린", "현 직위", aspect="직위")
+        other_aspect = self.memory("e", "아린", "고유 능력", aspect="능력")
+        budget = sum(canonical_memory_item(record).token_estimate
+                     for record in (voice, untagged, supporting, other_aspect))
+        candidate = _candidate(text="아린은 서린과 떠났다.")
+        package = replace(_package(), context_budget=ContextBudget(budget))
+        text = self.render(candidate, package, voice, same_aspect, untagged, supporting, other_aspect)
+        for expected in ("첫 말투", "옛 소속", "현 직위", "고유 능력"):
+            self.assertIn(expected, text)
+        self.assertNotIn("둘 말투", text)
+        ample = replace(package, context_budget=ContextBudget(budget * 2))
+        self.assertIn("둘 말투", self.render(candidate, ample, voice, same_aspect,
+                                                untagged, supporting, other_aspect))
 
 
 class GateContractTest(unittest.TestCase):
@@ -389,8 +457,8 @@ class _Context:
     async def build_context_package(self, request):
         if self.error is not None:
             raise self.error
-        return _package(request.project_id,
-            constraints=self.package.constraints, do_not_use=self.package.do_not_use)
+        return replace(self.package, project_id=request.project_id,
+                       context_budget=request.context_budget)
 
 
 class WritingGateApiTest(unittest.TestCase):
@@ -435,6 +503,35 @@ class WritingGateApiTest(unittest.TestCase):
         self.assertEqual(response.json()["decision"], "revise")
         self.assertEqual(response.json()["findings"][0]["type"], "continuity")
         asyncio.run(client.aclose())
+
+    def test_default_gate_uses_candidate_character_memories(self):
+        """Under: normal assembly drops extra evidence. Over: normal verdict still passes."""
+        provider = _Provider()
+        repository = InMemoryMemoryRepository()
+        with patch.dict(os.environ, {"LLM_GATEWAY_BASE_URL": "http://test"}), patch(
+            "services.application.app.main.GatewayGenerateProvider", return_value=provider,
+        ):
+            app = create_app(service=CoreSotService(InMemoryCoreSotRepository()),
+                context_search_service=_Context(), memory_service=MemoryService(repository))
+        authenticate(app)
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://test") as client:
+                project = (await client.post("/projects", json={"name": "Novel"})).json()["id"]
+                repository.put_memory(replace(
+                    GateCharacterMemoryTest.memory("ally", "아린", "조연의 승인된 기억"),
+                    project_id=project,
+                ))
+                return await client.post(f"/projects/{project}/writing/gate", json={
+                    "request_id": "wr1", "instruction": "이어서 써줘",
+                    "candidate_text": "아린은 문을 열었다.",
+                })
+
+        response = asyncio.run(run())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["decision"], "pass")
+        self.assertIn("조연의 승인된 기억", provider.last_request.messages[1].content)
 
     def test_invalid_model_output_is_502_not_success(self):
         client, project = self._client(_Provider("bad"))

@@ -8,6 +8,8 @@ from services.application.app.analysis.prompt_templates import (
     PromptTemplate, PromptTemplateError, PromptTemplateService,
 )
 from services.application.app.context_search.models import ContextPackage
+from services.application.app.memory.service import MemoryService
+from services.application.app.writing.gate_memory import add_character_evidence
 from services.application.app.writing.gate_prompt import (
     WRITING_GATE_PROMPT_VERSION, WRITING_GATE_TASK_TYPE, WRITING_GATE_TEMPLATE,
     build_writing_gate_request, json_object,
@@ -45,11 +47,13 @@ def seed_writing_gate_template(service: PromptTemplateService) -> PromptTemplate
 class WritingGateService:
     def __init__(self, provider: LLMProvider, *,
                  prompt_templates: PromptTemplateService,
-                 model: str | None = None, max_tokens: int = 1024) -> None:
+                 model: str | None = None, max_tokens: int = 1024,
+                 memory: MemoryService | None = None) -> None:
         self._provider = provider
         self._templates = prompt_templates
         self._model = model
         self._max_tokens = max_tokens
+        self._memory = memory
 
     async def evaluate(self, *, request: WritingRequest,
                        candidate: WritingCandidate,
@@ -72,6 +76,8 @@ class WritingGateService:
                 version=WRITING_GATE_PROMPT_VERSION)
         except PromptTemplateError as exc:
             raise WritingGateError(f"writing gate template unavailable: {exc}") from exc
+        if self._memory is not None:
+            package = add_character_evidence(package, candidate.text, self._memory)
         result = await self._provider.generate(build_writing_gate_request(
             request=request, candidate=candidate, package=package,
             prompt_template=template, model=self._model,

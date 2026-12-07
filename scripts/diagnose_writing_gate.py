@@ -152,7 +152,9 @@ def build_services(*, gateway_provider: LLMProvider | None = None) -> DiagServic
     # The Gate observes its own raw output via the capture wrapper; revise and
     # report use plain gateway providers (their raw output is out of scope here).
     capture = RawCaptureProvider(gateway_provider or _gateway())
-    gate = _default_writing_gate_service(provider=capture)
+    sync_outbox = _default_index_sync_outbox_service()
+    memory = _default_memory_service(reindex_outbox=sync_outbox)
+    gate = _default_writing_gate_service(provider=capture, memory=memory)
     if gate is None:  # pragma: no cover — base_url guard above makes this unreachable
         raise RuntimeError("writing gate service is not configured")
 
@@ -160,8 +162,6 @@ def build_services(*, gateway_provider: LLMProvider | None = None) -> DiagServic
     reporter = _build_report_service(_gateway())
 
     core_sot = _default_core_sot_service()
-    sync_outbox = _default_index_sync_outbox_service()
-    memory = _default_memory_service(reindex_outbox=sync_outbox)
     analysis = _default_analysis_service(core_sot, reindex_outbox=sync_outbox)
     embeddings = _build_embedding_provider()
     vector_index = _build_chroma_vector_index() or InMemoryVectorIndexAdapter()

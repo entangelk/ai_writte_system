@@ -231,6 +231,8 @@ class ContextPackage:
     # W2: current append-only ProjectBrief version is a separate authoritative
     # item, never flattened into retrieved memory or candidate evidence.
     project_brief: ProjectBriefVersion | None = None
+    # Internal ceiling carried to consumers that add evidence before a call.
+    context_budget: ContextBudget | None = None
 
 
 @dataclass(frozen=True, slots=True)
