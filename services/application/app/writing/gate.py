@@ -77,7 +77,15 @@ class WritingGateService:
         except PromptTemplateError as exc:
             raise WritingGateError(f"writing gate template unavailable: {exc}") from exc
         if self._memory is not None:
-            package = add_character_evidence(package, candidate.text, self._memory)
+            # Candidate mentions come first; characters named only in the
+            # preceding draft_excerpt (e.g. pronoun/object continuations) follow
+            # in the remaining token budget.
+            lookup_text = (
+                f"{candidate.text}\n{request.draft_excerpt}"
+                if request.draft_excerpt.strip()
+                else candidate.text
+            )
+            package = add_character_evidence(package, lookup_text, self._memory)
         result = await self._provider.generate(build_writing_gate_request(
             request=request, candidate=candidate, package=package,
             prompt_template=template, model=self._model,

@@ -776,7 +776,7 @@ class GateMessageLanguageTest(unittest.TestCase):
         from services.application.app.writing.gate_prompt import (
             WRITING_GATE_PROMPT_VERSION, WRITING_GATE_TEMPLATE,
         )
-        self.assertEqual(WRITING_GATE_PROMPT_VERSION, "writing_gate_v4")
+        self.assertEqual(WRITING_GATE_PROMPT_VERSION, "writing_gate_v5")
         for phrase in ("in Korean", "never romanized", "micro evidence",
                        '"작품 기억"', "do not invent a fact"):
             with self.subTest(phrase=phrase):
@@ -788,34 +788,159 @@ class GateMessageLanguageTest(unittest.TestCase):
         for phrase in ("findings: array of objects with exactly type, severity, "
                        "message, evidence, recommended_decision",
                        "block > needs_user_review > retrieve_more > revise > pass",
-                       "quote a short exact excerpt from the candidate in evidence"):
+                       "quote a short exact verbatim excerpt from candidate.text in evidence"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, WRITING_GATE_TEMPLATE)
 
-    def test_v4_checks_time_and_perspective_without_weakening_real_violations(self):
-        # Normal changes and flashbacks pass even when an approved observation
-        # describes a different time. Same-moment contradictions still revise.
+    def test_v5_sharpens_retrieve_more_later_changes_and_verbatim_evidence(self):
+        # Normal later-time changes and compatible actions pass; unverified
+        # established-canon reveals trigger retrieve_more; same-moment
+        # contradictions still revise; evidence must come verbatim from candidate.text.
         from services.application.app.writing.gate_prompt import WRITING_GATE_TEMPLATE
         for phrase in (
             "same entity, story time, and narrative perspective",
-            "An explained change (promotion, change of affiliation, change of possession)",
+            "An explained change at a later story time (promotion, change of affiliation, change of possession)",
+            "Pass it without a finding, even if the new rank or state skips levels",
             "Evaluate a flashback against its own time",
             "is not necessarily a fact asserted by the narration",
-            "New actions and details that fit the approved facts need no finding",
-            "cannot establish, use retrieve_more",
+            "Ordinary new actions and local scene details that fit the approved facts need no finding",
+            "asserts or reveals an established story fact",
+            "use retrieve_more rather than passing it as a new detail",
+            "never from draft_excerpt, with no added quotation marks or ellipsis",
             "same story moment is continuity with revise",
             "Reserve block for hard do_not_use or explicit POV violations",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, WRITING_GATE_TEMPLATE)
 
-    def test_the_request_carries_the_v4_version(self):
+    def test_the_request_carries_the_v5_version(self):
         provider = _Provider()
         asyncio.run(_service(provider).evaluate(
             request=_request(), candidate=_candidate(), package=_package()))
         self.assertEqual(provider.last_request.messages[0].content.count("in Korean"), 1)
-        self.assertIn('"prompt_version":"writing_gate_v4"',
+        self.assertIn('"prompt_version":"writing_gate_v5"',
                       provider.last_request.messages[1].content)
+
+
+class GateDraftExcerptCharacterCoverageTest(unittest.TestCase):
+    """D2 coverage when a continuation omits the character's name from candidate.text
+    (e.g. pronoun/object continuation such as retrieve_more_missing_canon)."""
+
+    def _memory_with(self, *entries):
+        from services.application.app.analysis.models import (
+            AnalysisCandidateType,
+            AnalysisProvenance,
+        )
+        from services.application.app.memory.models import (
+            MemoryEntry,
+            MemoryStatus,
+            PromotionMode,
+        )
+        from services.application.app.memory.service import (
+            InMemoryMemoryRepository,
+            MemoryService,
+        )
+        repo = InMemoryMemoryRepository()
+        for idx, (name, aspect, obs) in enumerate(entries, start=1):
+            repo.put_memory(MemoryEntry(
+                id=f"mem-{idx}",
+                project_id="p1",
+                memory_type=AnalysisCandidateType.CHARACTER_OBSERVATION,
+                status=MemoryStatus.CANONICAL,
+                provenance=AnalysisProvenance.SOURCE_OBSERVED,
+                confidence=0.95,
+                source_ref_ids=(f"sr-{idx}",),
+                payload={"name": name, "aspect": aspect, "observation": obs},
+                version=1,
+                analysis_job_id="job-1",
+                source_candidate_id=f"cand-{idx}",
+                promotion_mode=PromotionMode.MANUAL,
+                applied_threshold=None,
+            ))
+        return MemoryService(repo)
+
+    def test_includes_character_memory_named_only_in_draft_excerpt(self):
+        # Under-strict: dropping draft_excerpt from add_character_evidence fails here.
+        from services.application.app.context_search.models import ContextBudget
+        memory = self._memory_with(
+            ("민아", "소지품", "민아는 파란 편지를 갖고 있다."),
+        )
+        provider = _Provider()
+        templates = PromptTemplateService(InMemoryPromptTemplateRepository())
+        seed_writing_gate_template(templates)
+        gate = WritingGateService(provider, prompt_templates=templates, memory=memory)
+        pkg = ContextPackage(
+            project_id="p1",
+            purpose=ContextSearchPurpose.WRITING_CONTEXT,
+            macro_items=(),
+            micro_evidence=(),
+            constraints=(),
+            do_not_use=(),
+            token_estimate_total=0,
+            degraded=False,
+            context_budget=ContextBudget(max_tokens=4096),
+        )
+        req = WritingRequest(
+            request_id="req-1",
+            project_id="p1",
+            task_type=WritingTaskType.CONTINUE_SCENE,
+            instruction="편지의 발신인을 드러내며 이어 써줘.",
+            draft_excerpt="민아는 파란 편지를 주머니에 넣었다.",
+        )
+        cand = WritingCandidate(
+            request_id="req-1",
+            project_id="p1",
+            task_type=WritingTaskType.CONTINUE_SCENE,
+            output_type=WritingOutputType.DRAFT_PATCH,
+            text="파란 편지의 발신인은 오래전에 떠난 준호였다.",
+        )
+        asyncio.run(gate.evaluate(request=req, candidate=cand, package=pkg))
+        sent = provider.last_request.messages[1].content
+        self.assertIn("민아는 파란 편지를 갖고 있다.", sent)
+
+    def test_candidate_character_keeps_priority_over_draft_excerpt_only_character(self):
+        # Over-strict: putting draft_excerpt before candidate.text flips priority.
+        from services.application.app.context_search.models import ContextBudget
+        from services.application.app.context_search.service import canonical_memory_item
+        memory = self._memory_with(
+            ("민아", "소지품", "민아는 파란 편지를 갖고 있다."),
+            ("로하", "직급", "로하는 등대국의 3급 서기관이었다."),
+        )
+        # Budget large enough for exactly one memory item.
+        one_item_tokens = canonical_memory_item(memory.list_memories(project_id="p1")[1]).token_estimate
+        provider = _Provider()
+        templates = PromptTemplateService(InMemoryPromptTemplateRepository())
+        seed_writing_gate_template(templates)
+        gate = WritingGateService(provider, prompt_templates=templates, memory=memory)
+        pkg = ContextPackage(
+            project_id="p1",
+            purpose=ContextSearchPurpose.WRITING_CONTEXT,
+            macro_items=(),
+            micro_evidence=(),
+            constraints=(),
+            do_not_use=(),
+            token_estimate_total=0,
+            degraded=False,
+            context_budget=ContextBudget(max_tokens=one_item_tokens),
+        )
+        req = WritingRequest(
+            request_id="req-1",
+            project_id="p1",
+            task_type=WritingTaskType.CONTINUE_SCENE,
+            instruction="이어 써줘.",
+            draft_excerpt="민아는 멀리서 지켜보았다.",
+        )
+        cand = WritingCandidate(
+            request_id="req-1",
+            project_id="p1",
+            task_type=WritingTaskType.CONTINUE_SCENE,
+            output_type=WritingOutputType.DRAFT_PATCH,
+            text="로하는 새 인장을 받아 들었다.",
+        )
+        asyncio.run(gate.evaluate(request=req, candidate=cand, package=pkg))
+        sent = provider.last_request.messages[1].content
+        self.assertIn("로하는 등대국의 3급 서기관이었다.", sent)
+        self.assertNotIn("민아는 파란 편지를 갖고 있다.", sent)
 
 
 if __name__ == "__main__":
