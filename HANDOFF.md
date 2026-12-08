@@ -50,7 +50,7 @@
 
 - **성공한 원고의 재분석(v1.8.77).** 첫 job은 accept와 공유하는 `analyze:{snapshot_id}`다. 이미 `succeeded`이면 집필 화면이 확인을 묻고, 예를 누른 새 의도만 `reanalyze:{snapshot_id}:{UUID}` job을 만든다. 실패 job은 기존 같은 job retry다. 후보 거절은 job 상태를 바꾸지 않는다. [`05-writing-accept-decisions.md`](docs/plans/05-writing-accept-decisions.md) 참조.
 
-정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.9.19**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
+정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.9.20**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
 
 - **스토리라인 회수 예정** — 이미 승인된 떡밥에 고정 회차 번호를 저장한다. 회차 재정렬과 기억 버전 변경 뒤에도 예정 번호가 이어지며, 실제 회수는 원고 근거로 계산한다. [편집 계약](docs/plans/storyline-timeline-decisions.md#승인된-편집-범위)
 
@@ -228,7 +228,7 @@
 | 프론트가 `detail` 문자열로 분기(H3 위반) | 세 사건이 전부 502라 코드로 구분 불가. 닫으려면 H3 개정 또는 상태코드 분리 | [`client.ts:1088`](frontend/src/api/client.ts#L1088) |
 | `/writing/generate` 만 provider TIMEOUT을 502로(나머지는 504) | 선언 surface와 잠긴 셀을 함께 바꿔야 함 | [`writing.py:469`](services/application/app/routers/writing.py#L469) |
 | 결정적 `provider_error` 에도 "다시 시도" 버튼 | 게이트웨이의 `retryable=False` 가 화면까지 안 온다 | `GenerationPad.tsx` |
-| `llm_call_audits` 로 "출력이 잘렸다"를 못 본다 | `finish_reason`·`truncated` 없음(실측 0건). 헤드룸만 계산 가능 | `observability/` |
+| `llm_call_audits` 로 "출력이 잘렸다"를 못 본다 | ~~미구현~~ **닫혔다(2026-12-08, SoT v1.9.20)** — `finish_reason`·`repair_attempt`·`repair_parent_call_id`와 `length_repair_*` KPI 집계가 추가됐다 | [`observability/llm_call_audit.py`](services/application/app/observability/llm_call_audit.py) |
 | 무순위 폴백은 관련도를 모른다 | 벡터·렉시컬 다리가 **둘 다 없는** 구성에서 `MongoDirect*MemoryRetriever` 가 `query` 를 무시하고 저장 순서 앞 8개를 자른다 — 정본이 상한을 넘으면 **오래된 것만 영원히 실린다**. 2026-09-09 에 **경고로 드러냈을 뿐 고친 것이 아니다**(`"… is unranked (mongo-direct backend)"` 가 뜨면 그 구성이라는 뜻) | [`context_search/service.py`](services/application/app/context_search/service.py) |
 | 자료(source) 원문 길이 상한 없음 | `analysis_extract` 가 `snapshot.raw_text` 를 **통째로** 싣는다 — 검색 조각 예산의 보호를 안 받는 유일한 LLM 경로 | [`extractor.py`](services/application/app/analysis/extractor.py) |
 | **유예 중 쓰기 차단에 고지가 없다**(2026-09-12 Slice 5 가 발견) | 탈퇴 유예 중에는 일반 쓰기·유료 경로가 **403** 인데 약관도 방침도 그 말을 하지 않는다(약관 제8조 3항은 *취소할 수 있다* 까지만). 탈퇴를 신청한 회원은 **고지 없이 저장이 막히는 것**을 만난다. **조항 문언은 오너 몫**이라 구현자가 쓰지 않았고, 대조표에 `미기재` 행으로 세워 다음 약관 편집에 보이게 했다 — 닫으려면 오너가 문장을 주거나 *"안 적는다"* 를 고른다 | [`docs/legal/README.md`](docs/legal/README.md) 문장형 표 |
@@ -282,9 +282,6 @@
 > **★ 다음 작업자에게 — "남은 일"은 이 절에만 있지 않다(2026-09-07 실수 기록).** 오너가 *"남은 거 뭐지?"* 라고 물었을 때 이 번호 목록만 세어 답했다가 **랜딩 페이지 기획을 통째로 빠뜨렸다.** 이 파일은 남은 일을 **세 곳**에 나눠 싣는다 — ① 이 번호 목록(착수 순서) ② 위 "열린 것"의 **⚠️ 오너 결정 표**(막힌 것 — 병목은 여기 산다) ③ 같은 절의 **🔧 미수리 표**(아는 결함). 셀 때는 `grep -n '^## ' HANDOFF.md` 로 **절부터 뽑고**, 답할 때 **집계 범위를 함께 말한다.**
 >
 > 실기기 확인과 도그푸드는 아래 6~8번에 따른다. 운영 반영은 5번의 배포 상태를 먼저 확인한다.
-
-> **★ repair 관측성 슬라이스는 오너 결정 대기다.** 다섯 구조화 출력 파서의 `length → 1회 repair` 낭비를 현재 감사 레코드만으로는 판정할 수 없다(`finish_reason`·repair 부모 연결이 없음). 다음 작업자는 [`observability-repair-chain-decisions.md`](docs/plans/observability-repair-chain-decisions.md)의 **A/B/C**를 오너에게 먼저 확정받는다. 추천은 **A: 기존 per-call 감사에 nullable `finish_reason`·`repair_attempt`·`repair_parent_call_id`를 추가**하는 방식이다. 선택 뒤 문서의 구현 순서·양방향 검증 기준을 그대로 따른다. `length` repair를 건너뛰는 정책 변경은 이 결정/측정 전에는 하지 않는다.
-
 
 > **★ 2026-09-05 보안 감사 후속(Phase S)이 진행 중이다.** 감사 판단 **critical 0건** + 오너 확인 둘(확인용 계정은 배포에 없었다 · 승인된 계정이 오너뿐이다). **S-3 signup 축과 S-1 quota 우회 체인(HIGH)이 같은 날 닫히고 그대로 배포됐다**(각각 SoT v1.8.30·v1.8.32, 배포 서버 HEAD `d37eb84` — 세부는 work_log 세션 11). **S-0 문서 위생·S-7 토큰 저장 방식이 2026-09-06 에 닫혔다**(S-0 = 스윕 + 재유입 가드 · S-7 = 오너가 배포 호스트에서 `--token-file` 로 시행). **S-2 의 nginx 헤더 축이 2026-09-12 에 닫혔다**(위 표). **남은 것**: S-2 의 CSP·AdSense 화면별 제어 축(방침 제6조 2항 수정 동반 오너 결정) · **S-5 는 유예가 아니라 수용된 위험**이다(표 자신이 *"알고 두는 것 — 수리 대상 아님"*). **S-6 의 낡은 vhost 만 진짜 대기**인데 그것도 타 프로젝트 소관이라 **회신 경로가 없다**(아래 0번). S-7 회전은 2026-09-06 오너 결정으로 닫혔다.
 

@@ -97,3 +97,24 @@
 - 서비스 수준 대조군은 [벤치마크 실행기](../../../scripts/benchmark_writing_gate.py)를 사용한다. 전체 API 골든셋을 다시 비교할 때는 격리 앱에 가상 승인 기억을 심고 입력 문맥과 D2를 고정한다. [가상 원고 10건](../../../tests/fixtures/writing_gate_api_goldens.json)과 금지·시점·근거 부족 대조군을 로그인한 API에서 각 세 번씩 실행한다. HTTP 상태, 기대 판정, 인용 근거를 따로 집계한다.
 - 소스 체크포인트는 스토리라인 조회 `835083cf`, 회수 예정 편집 `81fc72e0`, 집필 검사 보강 `a76a6e8d`다. 전체 검증 결과는 `319b9967`에 있다. 이 작업분은 로컬 `main`에 커밋했고 배포는 오너가 맡는다.
 - 앞선 샌드박스 실행에서 멈춘 로컬 테스트 세 개를 종료했다. 인계 링크와 `git diff --check`를 확인했고, 문서 인덱스 테스트 20개와 서브테스트 330개가 통과했다.
+
+## repair 관측성 슬라이스 (SoT v1.9.20)
+
+- **오너 결정**: 미구현 상태였던 [`observability-repair-chain-decisions.md`](../../plans/observability-repair-chain-decisions.md)에 대해 오너가 추천안(**옵션 A: 기존 호출 감사 확장**) 시행을 승인했다. 정책 변경(`finish_reason=length` repair 건너뜀)은 이번 슬라이스에서 하지 않고 관찰 데이터 축적 뒤 별도 결정한다.
+- **구현**:
+  - [llm_call_audit.py](../../../services/application/app/observability/llm_call_audit.py)·[llm_call_audit_mongo.py](../../../services/application/app/observability/llm_call_audit_mongo.py): `StoredLlmCall`과 Mongo 매퍼에 nullable `finish_reason`·`repair_attempt`·`repair_parent_call_id`를 추가했다. 과거 문서의 누락 필드는 `None`으로 읽는다.
+  - [llm_call_scope.py](../../../services/application/app/observability/llm_call_scope.py): `ObservedProvider`가 `finish_reason`과 `repair_attempt_scope` 메타데이터를 수집하고, `_flush` 시 부모 `PendingLlmCall`을 실제 저장된 감사 ID(`repair_parent_call_id`)로 해소한다. `PROVIDER_ERROR`의 `finish_reason`은 `None`을 유지한다.
+  - 5개 repair 파서([extractor.py](../../../services/application/app/analysis/extractor.py)·[compare_judge.py](../../../services/application/app/analysis/compare_judge.py)·[identity_judge.py](../../../services/application/app/analysis/identity_judge.py)·[planner.py](../../../services/application/app/context_search/planner.py)·[retrieval.py](../../../services/application/app/writing/retrieval.py)): 최초 호출(`attempt=0`, 파싱 실패 시 `PARSE_ERROR`)과 repair 호출(`attempt=1`, 부모 연결)을 배선했다.
+  - [kpi.py](../../../services/application/app/observability/kpi.py)·[models.py](../../../services/application/app/api/models.py)·[schema.d.ts](../../../frontend/src/api/schema.d.ts): 공유 `_fold`와 프로젝트/전역 KPI 응답 모델에 `length_repair_attempts`·`length_repair_recoveries`·`length_repair_recovery_rate`·`length_repair_tokens`·`length_repair_latency_ms` 후행 선택 필드를 추가했다.
+- **검증**:
+  - 신규 [test_observability_repair_chain.py](../../../tests/test_observability_repair_chain.py) 포함 관측 집중 회귀 119개·서브테스트 46개 통과.
+  - `test_typecheck.py` 및 분석·검색·정체성·리트리벌 회귀 498개·서브테스트 64개 통과(호스트 Mongo 미연결 26건 skip).
+  - `cd frontend && npm run gen:api && npx tsc --noEmit && npm run build` 통과.
+  - 체크포인트 `419b242c` 기준 양방향 변이 검증 후 원복 및 작업 트리 clean 확인:
+
+| 방향 | 변이 | 실패한 테스트 |
+|---|---|---|
+| 과소 제한 | [llm_call_scope.py](../../../services/application/app/observability/llm_call_scope.py#L274)의 `parent_id = recorded_ids.get(id(call.repair_parent))`를 `parent_id = None`으로 변경 | `test_observability_repair_chain.py` 5개 경로 × 3시나리오 + 경계 2건(총 17건) 실패 |
+| 과대 제한 | [kpi.py](../../../services/application/app/observability/kpi.py#L272)의 `parent.finish_reason == "length"`를 `parent.finish_reason in ("length", "stop", None)`으로 완화 | `test_stop_then_repair_success_is_excluded_from_length_metrics`(5개 경로) 및 `test_unknown_parent_finish_reason_is_never_counted_as_length`(총 6건) 실패 |
+
+- **추가 관측(집필 검사 서비스 벤치마크)**: 앞서 기동한 `scripts/benchmark_writing_gate.py --repeats 3`이 `writing_gate_v4`에서 **21/21(100%)** 통과했다(`retrieve_more_missing_canon` 3/3 포함). 서비스 수준 픽스처에는 `"발신인 정보: 현재 ContextPackage에 없음."` 제약이 직접 들어 있어 API 골든셋(실제 `ContextSearchService` 경유, 0/3)과 차이가 난다 — 집필 검사 후속 작업 시 이 차이가 출발점이다.

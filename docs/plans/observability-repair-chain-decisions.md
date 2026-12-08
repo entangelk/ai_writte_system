@@ -1,13 +1,13 @@
 # 관측성 Slice — `finish_reason` 기반 repair 연쇄 측정
 
-상태: **Draft — 오너 결정 필요**  
+상태: `Resolved` (2026-12-08, 옵션 A 시행 — SoT v1.9.20)
 작성: 2026-09-14  
 상위 계약: [`../system-contract-sot.md`](../system-contract-sot.md) §LLM 파이프라인 관측(KPI) · 기존 호출 감사 [`observability-kpi-decisions.md`](observability-kpi-decisions.md) · 호출부 매핑 [`observability-site-mapping-decisions.md`](observability-site-mapping-decisions.md)
 
 ## 배경과 목표
 
 다섯 JSON/구조화 응답 파서(`analysis/extractor.py`, `analysis/compare_judge.py`,
-`analysis/identity_judge.py`, `analysis/planner.py`, `writing/retrieval.py`)는 최초
+`analysis/identity_judge.py`, `context_search/planner.py`, `writing/retrieval.py`)는 최초
 응답이 파싱에 실패하면 한 번 repair를 호출한다. 최초 응답의
 `finish_reason == "length"`는 같은 출력 상한에서 재호출해도 다시 잘릴 수 있어
 비용·지연만 소비할 위험이 있다.
@@ -103,7 +103,7 @@ repair가 없는 호출은 억지로 0을 쓰지 않고 `None`으로 남긴다. 
    요청 결과를 바꾸지 않는 기존 `finally` 격리는 유지한다.
 4. **다섯 repair 경로 배선** — 최초 호출과 repair 호출을 위 계약으로 기록한다.
    `analysis/extractor.py`, `analysis/compare_judge.py`, `analysis/identity_judge.py`,
-   `analysis/planner.py`, `writing/retrieval.py`만 대상이다.
+   `context_search/planner.py`, `writing/retrieval.py`만 대상이다.
 5. **집계** — `_fold` 한 곳에서 프로젝트·전역이 같은 정의를 사용하게 한다. 공개
    응답을 넓히면 schema 생성물·`responses=`·프런트 타입도 같은 변경에서 갱신한다.
 6. **문서 승격** — 시행된 필드와 결정값을 SoT의 LLM 관측 절·버전 행에 옮기고, 이

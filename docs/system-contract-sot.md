@@ -1,7 +1,7 @@
 # 시스템 정본 계약 SoT
 
 상태: `Approved`
-계약 버전: `v1.9.19`
+계약 버전: `v1.9.20`
 승인일: `2026-06-26`
 최근 갱신일: `2026-12-08`
 목적: 흩어진 계획 문서의 확정된 계약과 서비스 경계를 한 곳에서 추적한다.  
@@ -33,6 +33,7 @@
 
 | 버전 | 날짜 | 변경 | 근거 |
 |---|---|---|---|
+| v1.9.20 | 2026-12-08 | **repair 연쇄 관측성(옵션 A).** `StoredLlmCall`과 Mongo 감사 저장소에 nullable `finish_reason`·`repair_attempt`(0=최초, 1=첫 repair, None=비대상)·`repair_parent_call_id`를 추가했다. 5개 repair 파서(`analysis/extractor.py`·`analysis/compare_judge.py`·`analysis/identity_judge.py`·`context_search/planner.py`·`writing/retrieval.py`)는 최초 파싱 실패 시 최초 행을 `PARSE_ERROR`로 기록하고 repair 행을 부모 감사 ID로 연결한다. 공유 `_fold`와 프로젝트/전역 KPI 응답에 `length_repair_attempts`·`length_repair_recoveries`·`length_repair_recovery_rate`·`length_repair_tokens`·`length_repair_latency_ms` 후행 선택 필드를 추가했다. `length` repair 건너뜀 정책 변경은 하지 않는다. | [결정 브리프](plans/observability-repair-chain-decisions.md) · [작업 로그](daily_logs/2026-12-08/work_log.md#repair-관측성-슬라이스-sot-v1920) |
 | v1.9.19 | 2026-12-08 | **글 검사에서 시점과 관점을 대조한다.** `writing_gate_v4`는 원고에 설명된 상태 변화, 회상 시점, 인물의 진술과 서술이 확정한 사실을 구별한다. 같은 시점의 수정 가능한 충돌은 `revise`, 명시적 금지와 POV 위반에는 `block`을 사용한다. 판정 구조와 후속 처리 계약은 기존과 같다. | [비교 결과](plans/05-writing-gate-decisions.md#적용-결과-2026-12-08) · [작업 로그](daily_logs/2026-12-08/work_log.md#집필-검사-프롬프트-보강-sot-v1919) |
 | v1.9.18 | 2026-12-08 | **떡밥 회수 예정 편집과 예정순 정렬.** 작품 소유자는 스토리라인에서 미래 회차를 포함해 회수 예정 번호를 저장·수정·삭제할 수 있다. `PUT /projects/{project_id}/storyline/{memory_id}/resolution-plan`을 추가했다. 예정은 첫 기억 버전에 연결된 별도 데이터이며, 기억 수정·원고 재정렬·실제 회수 뒤에도 유지된다. 보관 작품과 관리자 열람 승격에서는 조회만 가능하다. 전체 118 · project 87 · admin 19 operation. | [결정과 계약](plans/storyline-timeline-decisions.md#승인된-편집-범위) · [작업 로그](daily_logs/2026-12-08/work_log.md) |
 | v1.9.17 | 2026-12-08 | **스토리라인 읽기 화면.** 작품 소유자용 `GET /projects/{project_id}/storyline`은 현재 승인된 사건·떡밥을 장·장면·근거 위치순으로 반환한다. 회차를 확인할 수 없는 항목은 끝에 배치한다. 승인 기억의 질문·답과 해당 근거를 확인한 회수 연결에 한해 회수 회차와 회차 차이를 표시한다. 프로젝트 설정의 스토리라인 탭에서 근거 인용을 펼치고 원고를 열 수 있다. 보관 작품도 조회할 수 있다. 전체 117 · project 86 · admin 19 operation. | [결정과 계약](plans/storyline-timeline-decisions.md) · [작업 로그](daily_logs/2026-12-08/work_log.md) |

@@ -249,7 +249,7 @@
 | [`observability-kpi-decisions.md`](observability-kpi-decisions.md) | 관측 KPI 페이즈 착수 | Approved |
 | [`observability-instrumentation-seam-decisions.md`](observability-instrumentation-seam-decisions.md) | 계측 seam(=provider 데코레이터 C) | Approved |
 | [`observability-site-mapping-decisions.md`](observability-site-mapping-decisions.md) | site 매핑 · scope 개방 범위 · `parse_error` 재분류 | Approved |
-| [`observability-repair-chain-decisions.md`](observability-repair-chain-decisions.md) | `finish_reason`·부모 호출 연결로 `length → repair` 회복률/비용을 측정하는 관측성 슬라이스 | **Draft — 오너 결정 필요(A/B/C)** |
+| [`observability-repair-chain-decisions.md`](observability-repair-chain-decisions.md) | `finish_reason`·부모 호출 연결로 `length → repair` 회복률/비용을 측정하는 관측성 슬라이스 | `Resolved` (2026-12-08, 옵션 A 시행 — SoT v1.9.20) |
 | [`observability-kpi-readout-decisions.md`](observability-kpi-readout-decisions.md) | 집계 API read-out | Approved |
 | [`observability-dashboard-decisions.md`](observability-dashboard-decisions.md) | 대시보드 화면 첫 슬라이스 | Approved |
 
