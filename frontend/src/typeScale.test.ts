@@ -167,6 +167,11 @@ const MIGRATED: Record<string, string> = {
   ".page-heading h1, .workspace-page > h1, .legal-document > h1": "title",
   // 로그인은 작업 화면이 아니라 정문이라 한 계단 위를 쓴다 — 램프 밖으로 나가지는 않는다.
   ".login-heading h1": "display",
+  ".login-heading > p:last-child": "small",
+  // 로그인 2분할 비주얼 패널(2026-12-08) — 에디토리얼 캡션.
+  ".auth-visual-mark": "subhead",
+  ".auth-visual-lead": "reading",
+  ".auth-visual-sub": "small",
 
   // 약관·방침 페이지와 공개 푸터(브리프 landing-page-scope D2=ⓐ). 읽는 글이라
   // 본문은 UI 본문 계단(1rem)을 상속하고, **조 제목과 보조 표면만** 계단을 고른다.

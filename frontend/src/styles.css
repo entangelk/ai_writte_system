@@ -37,16 +37,16 @@
   --blue-800: #003e70;
   --blue-900: #042847;
   --slate-0: #ffffff;
-  --slate-50: #f6f9fc;
-  --slate-100: #f2f3f5;
-  --slate-200: #e0e1e2;
-  --slate-300: #c6cfd8;
-  --slate-400: #7f8994;
-  --slate-450: #636c77;
-  --slate-500: #727c86;
-  --slate-600: #5b5e60;
-  --slate-700: #3c4651;
-  --slate-900: #212325;
+  --slate-50: #fcf9f5;
+  --slate-100: #f5f2ed;
+  --slate-200: #e4e0d9;
+  --slate-300: #d0cbc4;
+  --slate-400: #8c877e;
+  --slate-450: #6f6a61;
+  --slate-500: #7d7871;
+  --slate-600: #5f5c56;
+  --slate-700: #47433d;
+  --slate-900: #22201c;
   --danger-100: #ffdfdc;
   --danger-600: #b63132;
   --danger-700: #951e22;
@@ -120,7 +120,7 @@
      (바닥 15) · protan 4.5 로 **뭉친다**(2026-08-12 실측).
 
      검산: `node scripts/validate_palette.js "#006ebe,#8c1f4a,#9a6a24" \
-             --mode light --surface "#f6f9fc" --pairs all`  (dataviz 스킬)
+             --mode light --surface "#fcf9f5" --pairs all`  (dataviz 스킬)
      6검사 전부 PASS — 최악 CVD ΔE **15.4**(deutan) · 정상 시야 **19.7**.
 
      ★ **`--surface-raised` 에 대해 검산했다** — 차트가 `.chart-frame` 안에 그려지고
@@ -136,14 +136,23 @@
   --chart-parse-error: #9a6a24;
 
   /* 반투명·그림자. 알파가 필요한 자리는 primitive 를 rgb 로 풀어 둔다 */
-  --veil-raised: rgb(246 249 252 / 0.74);
+  --veil-raised: rgb(252 249 245 / 0.80);
   --tint-accent-weak: rgb(0 110 190 / 0.06);
   --tint-accent-soft: rgb(0 110 190 / 0.10);
   --tint-accent-strong: rgb(0 110 190 / 0.25);
-  --shadow-panel: 0 12px 36px rgb(24 24 27 / 0.08);
+  --shadow-panel: 0 18px 48px rgb(34 32 28 / 0.08);
+  --shadow-card: 0 8px 28px rgb(34 32 28 / 0.045), 0 1px 2px rgb(34 32 28 / 0.04);
+  --shadow-stage: 0 24px 64px rgb(34 32 28 / 0.10), 0 2px 6px rgb(34 32 28 / 0.04);
+  --focus-glow: 0 0 0 3px rgb(0 110 190 / 0.14);
   --surface-inverse: var(--slate-900);
   --text-inverse: var(--slate-0);
-  --hero-veil: rgb(243 244 245 / 0.94);
+  --hero-veil: rgb(245 242 237 / 0.94);
+  --auth-scrim: linear-gradient(
+    180deg,
+    rgb(34 32 28 / 0.04) 0%,
+    rgb(34 32 28 / 0.14) 50%,
+    rgb(34 32 28 / 0.74) 100%
+  );
 
   /* --- 치수 축 ---------------------------------------------------------- */
   --space-1: 0.25rem;
@@ -152,9 +161,9 @@
   --space-4: 1rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
-  --radius-sm: 0.3rem;
-  --radius-md: 0.4rem;
-  --radius-lg: 0.5rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 1rem;
   --radius-pill: 999px;
 
   /* --- 타이포 축 (Phase 10 Slice 10.3, 2026-08-12) -----------------------
@@ -216,12 +225,13 @@ textarea {
 /* 공통 보조 컨트롤. 주요/위험/도구 버튼의 구체 선택자가 이 기본값을 덮는다. */
 :where(button) {
   min-height: 2.25rem;
-  padding: 0.4rem 0.75rem;
+  padding: 0.45rem 0.85rem;
   color: var(--text-body);
   background: var(--surface-card);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms ease;
 }
 
 :where(button:disabled) {
@@ -420,40 +430,137 @@ main {
   width: 100%;
   min-height: 100svh;
   max-width: none;
-  place-items: center;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  align-items: center;
+  gap: var(--space-6);
   margin: 0;
-  padding: clamp(1.5rem, 5vw, 4rem);
+  padding: clamp(1.25rem, 4vw, 3rem);
 }
 
-.login-page,
+.auth-stage {
+  display: grid;
+  width: min(100%, 62rem);
+  min-height: min(40rem, calc(100svh - 9rem));
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-stage);
+  overflow: hidden;
+}
+
+.auth-visual {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 100%;
+  padding: clamp(1.75rem, 3.5vw, 2.75rem);
+  background: var(--surface-inverse);
+  overflow: hidden;
+}
+
+.auth-visual::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--auth-scrim);
+}
+
+.auth-visual-photo {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 58%;
+}
+
+.auth-visual-copy {
+  display: grid;
+  gap: 0.45rem;
+  color: var(--text-inverse);
+}
+
+.auth-visual-mark {
+  margin: 0;
+  font-size: var(--type-subhead);
+  font-weight: 800;
+  letter-spacing: -0.05em;
+}
+
+.auth-visual-mark span {
+  color: var(--action-primary);
+}
+
+.auth-visual-lead {
+  margin: 0;
+  font-size: var(--type-reading);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+.auth-visual-sub {
+  margin: 0;
+  font-size: var(--type-small);
+  line-height: 1.6;
+  opacity: 0.88;
+  word-break: keep-all;
+}
+
+.login-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: clamp(2rem, 4.5vw, 3.75rem);
+}
+
+.login-panel {
+  width: min(100%, 24rem);
+}
+
 .auth-status {
   width: min(100%, 31rem);
+  padding: clamp(2rem, 4vw, 3rem);
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
 
 .login-heading {
-  margin-bottom: var(--space-8);
+  margin-bottom: var(--space-6);
 }
 
 .login-heading h1 {
   margin: 0;
   font-size: var(--type-display);
   font-weight: 700;
-  letter-spacing: -0.06em;
-  line-height: 1.2;
+  letter-spacing: -0.05em;
+  line-height: 1.18;
 }
 
 .login-heading > p:last-child {
-  max-width: 27rem;
-  margin: 1.35rem 0 0;
+  max-width: 24rem;
+  margin: 0.9rem 0 0;
   color: var(--text-muted);
+  font-size: var(--type-small);
   line-height: 1.7;
+  word-break: keep-all;
 }
 
 .login-form {
   display: grid;
-  gap: 1.2rem;
-  padding-top: 1.4rem;
-  border-top: 1px solid var(--text-body);
+  gap: 1.15rem;
+  padding-top: 1.35rem;
+  border-top: 1px solid var(--border-hairline);
 }
 
 .login-form label {
@@ -462,27 +569,59 @@ main {
   color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .login-form input {
   width: 100%;
-  padding: 0.75rem 0.1rem;
+  padding: 0.78rem 0.9rem;
   color: var(--text-body);
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--border-control);
-  border-radius: 0;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
   outline: none;
-  transition: border-color 160ms ease;
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.login-form input:hover:not(:disabled) {
+  border-color: var(--border-control);
 }
 
 .login-form input:focus {
-  border-bottom-color: var(--action-primary);
+  background: var(--surface-card);
+  border-color: var(--action-primary);
+  box-shadow: var(--focus-glow);
 }
 
 .login-form input:disabled {
   color: var(--text-muted);
   opacity: 0.7;
+}
+
+.auth-shell > .legal-footer {
+  max-width: 62rem;
+  margin-top: 0;
+}
+
+@media (max-width: 56rem) {
+  .auth-stage {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: auto;
+    max-width: 31rem;
+  }
+
+  .auth-visual {
+    min-height: 12.5rem;
+    padding: 1.5rem;
+  }
+
+  .auth-visual-photo {
+    object-position: center 64%;
+  }
+
+  .login-page {
+    padding: 2rem 1.5rem 2.25rem;
+  }
 }
 
 .form-hint {
@@ -804,18 +943,24 @@ main {
 }
 
 .auth-submit {
-  justify-self: start;
+  justify-self: stretch;
   margin-top: 0.45rem;
-  padding: 0.78rem 1.35rem;
+  padding: 0.85rem 1.4rem;
+  border-radius: var(--radius-md);
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .login-error,
 .session-expired {
   margin: 0;
-  padding: 0.8rem 0;
+  padding: 0.75rem 0.9rem;
   color: var(--state-danger-text);
-  border-bottom: 1px solid var(--border-danger);
+  background: var(--state-danger-surface);
+  border: 1px solid var(--border-danger);
+  border-radius: var(--radius-sm);
   font-size: 0.84rem;
+  line-height: 1.5;
 }
 
 .session-expired {
@@ -881,7 +1026,7 @@ main {
 .admin-section {
   margin-top: 2.5rem;
   padding-top: 1.4rem;
-  border-top: 1px solid var(--text-body);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .admin-section > h2 {
@@ -1126,8 +1271,9 @@ main {
   margin: 0 0 2rem;
   padding: var(--space-6);
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 
 .overview-heading {
@@ -1420,11 +1566,12 @@ main {
   flex-wrap: wrap;
   gap: 0.45rem 1rem;
   margin-bottom: 1.25rem;
-  padding: 0.75rem 1rem;
+  padding: 0.8rem 1.15rem;
   color: var(--text-muted);
   background: var(--surface-card);
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
   font-size: var(--type-meta);
 }
 
@@ -1471,15 +1618,15 @@ main {
   transform: translateX(100%);
   visibility: hidden;
   transition:
-    transform 260ms ease-out,
-    visibility 0s linear 260ms;
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 280ms;
 }
 
 .workspace-rail[data-open="true"] {
   transform: translateX(0);
   visibility: visible;
   transition:
-    transform 260ms ease-out,
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
     visibility 0s;
 }
 
@@ -1801,10 +1948,11 @@ main {
   grid-template-columns: minmax(12rem, 0.8fr) minmax(18rem, 1.4fr);
   gap: var(--space-8);
   align-items: end;
-  padding: 1.5rem;
+  padding: 1.6rem;
   background: var(--surface-card);
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
 
 .form-copy {
@@ -1896,7 +2044,8 @@ main {
   gap: var(--space-4);
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--border-hairline);
-  transition: background 180ms ease;
+  border-radius: var(--radius-md);
+  transition: background 180ms ease, box-shadow 180ms ease;
 }
 
 .resource-link {
@@ -2171,12 +2320,18 @@ main {
   border-bottom: 1px solid var(--border-hairline);
 }
 
-/* Phase W1: 원고와 조작부가 하나의 밝은 면을 공유한다. 페이지 외곽 폭은 유지한다. */
+/* Phase W1 -> 2026-12-08 작업실 리디자인: 종이 한 장처럼 책상 위에 놓인 원고면. */
 .editor-form {
-  padding: var(--space-2) clamp(var(--space-4), 4vw, 3rem) 0;
+  padding: var(--space-3) clamp(var(--space-4), 4.5vw, 3.25rem) var(--space-2);
   background: var(--surface-card);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.editor-form:focus-within {
+  border-color: var(--border-control);
 }
 
 .editor-meta,
@@ -2267,7 +2422,7 @@ main {
 .version-panel {
   margin-top: 3rem;
   padding-top: 1.5rem;
-  border-top: 1px solid var(--text-body);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .version-panel-heading {
@@ -3909,6 +4064,7 @@ main {
 .resource-row:hover,
 .resource-row:focus-within {
   background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 
 .project-heading:has(.section-links) {

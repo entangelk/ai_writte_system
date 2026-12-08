@@ -1,4 +1,5 @@
 import { Suspense, lazy } from "react";
+import { MotionConfig } from "motion/react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
 import { AuthGate, useAuthenticatedUser } from "./auth/AuthGate";
 import { DraftList } from "./drafts/DraftList";
@@ -46,11 +47,13 @@ const LegalPage = lazy(async () => ({
  */
 export function App() {
   return (
-    <Routes>
-      <Route path="/terms" element={<LegalRoute name="terms" />} />
-      <Route path="/privacy" element={<LegalRoute name="privacy" />} />
-      <Route path="*" element={<ProtectedRoutes />} />
-    </Routes>
+    <MotionConfig reducedMotion="user">
+      <Routes>
+        <Route path="/terms" element={<LegalRoute name="terms" />} />
+        <Route path="/privacy" element={<LegalRoute name="privacy" />} />
+        <Route path="*" element={<ProtectedRoutes />} />
+      </Routes>
+    </MotionConfig>
   );
 }
 

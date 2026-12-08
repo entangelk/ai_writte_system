@@ -153,3 +153,18 @@
   - 다음 우선 작업으로 **로그인 화면 리디자인**을 진행한다. 현재 화면이 지나치게 딱딱하다는 피드백이며, 세련된 레이아웃과 부드러운 모션·전환 효과(진입·포커스·전환 등)를 더하고 **대표 이미지(비주얼/일러스트/사진) 도입 여부**도 함께 검토한다.
   - 로그인 화면과 이어지는 **작업장(집필 공간) 전반의 스타일** 역시 "AI가 만든 느낌"을 덜어내는 방향으로 후속 개선한다.
   - 이번 턴은 방향 기록까지만 진행하며, 실제 스타일·자산 변경은 다음 작업에서 시안·선택지 확인 후 착수한다. (기존 CSS 토큰·대비·`LegalFooter`·`Landing.test.tsx` 버튼 이름 제약은 유지 대상.)
+
+## 로그인 화면 및 작업장 스타일 리디자인
+
+- **오너 결정(2026-12-08)**:
+  - **D1=B**: 로그인 전용 대표 이미지를 신규 생성·도입한다.
+  - **D2=B**: `motion` 라이브러리를 도입해 부드러운 진입·모드 전환·드롭다운 모션을 적용한다(프런트엔드는 이미 TypeScript 기반임을 확인).
+  - **D3(위임)**: 작업장 전반의 "AI가 만든 느낌"을 덜어내기 위해 차가운 슬레이트 중성 톤을 따뜻한 미색 종이·먹색 팔레트로 재계산하고, 서재·에디터·패널의 표면 위계와 전환을 정돈한다.
+- **구현**:
+  - [login-studio.webp](../../../frontend/public/images/login-studio.webp)(896×1200, 52KB): 로그인 좌측 패널용 에디토리얼 대표 이미지를 생성·최적화했다.
+  - [App.tsx](../../../frontend/src/App.tsx)·[AuthGate.tsx](../../../frontend/src/auth/AuthGate.tsx)·[package.json](../../../frontend/package.json): `motion`을 설치하고 루트에 `MotionConfig(reducedMotion="user")`를 감쌌다. 로그인·가입·접수 화면을 2분할 에디토리얼 프레임(좌측 대표 이미지+스크림·문구, 우측 종이 카드 폼, 모바일 상단 슬림 배너)으로 개편하고 모드 전환·진입·세션 메뉴 모션을 적용했다.
+  - [10_palette_contrast.py](../../plans/10_palette_contrast.py)·[styles.css](../../../frontend/src/styles.css)·[typeScale.test.ts](../../../frontend/src/typeScale.test.ts): 중성 램프를 `NEUTRAL_HUE=80`(따뜻한 미색 종이 `#f5f2ed` · 융기면 `#fcf9f5` · 먹색 본문 `#22201c`)으로 재계산해 WCAG 2.2 AA 59짝·본문 AAA(13.88~16.26:1)·차트 3색 대비를 모두 통과시켰다. 입력 필드·원고 카드·서재 행·상태 바·사이드 드로어에 부드러운 그림자·라운드·전환을 적용했다.
+- **검증**:
+  - 백엔드 디자인·위생·문서 인덱스 가드(`test_design_token_provenance.py`·`test_repo_hygiene.py`·`test_docs_indexes.py`) **34 passed, 1119 subtests passed**.
+  - 프런트 전체(`npx vitest run --maxWorkers=4`) 46파일 중 45파일 567개 통과, `chartColors.test.ts` 1건(`.chart-frame` 배경 `#fcf9f5` 주석 동기화) 수정 후 재실행 및 `tsc --noEmit && npm run build` 통과.
+  - Chrome 원격 디버깅 미활성화로 브라우저 자동 시각 검증은 미실행(실기기·브라우저 육안 확인 대기).

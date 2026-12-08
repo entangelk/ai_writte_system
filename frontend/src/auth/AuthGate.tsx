@@ -1,6 +1,7 @@
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
 } from "react";
+import { motion } from "motion/react";
 import { useLocation, useNavigate } from "react-router";
 import { Link } from "react-router";
 import { LegalFooter, TERMS_VERSION } from "../legal/LegalFooter";
@@ -174,15 +175,52 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   );
 }
 
+const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
 function AuthStatus({ children }: { children: React.ReactNode }) {
   return (
     <main className="auth-shell">
-      <section className="auth-status page-enter" aria-live="polite">
+      <motion.section
+        className="auth-status"
+        aria-live="polite"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.32, ease: EASE_OUT_EXPO }}
+      >
         <p className="eyebrow">에-라잇</p>
         {children}
-      </section>
+      </motion.section>
       <LegalFooter />
     </main>
+  );
+}
+
+function AuthVisual() {
+  return (
+    <aside className="auth-visual" aria-hidden="true">
+      <motion.img
+        className="auth-visual-photo"
+        src="/images/login-studio.webp"
+        alt=""
+        width={896}
+        height={1200}
+        initial={{ opacity: 0, scale: 1.04 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.75, ease: EASE_OUT_EXPO }}
+      />
+      <motion.div
+        className="auth-visual-copy"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.55, delay: 0.12, ease: EASE_OUT_EXPO }}
+      >
+        <p className="auth-visual-mark">에-라잇<span>.</span></p>
+        <p className="auth-visual-lead">이야기가 쌓이는 조용한 책상.</p>
+        <p className="auth-visual-sub">
+          쓴 것을 기억하며, 다음 문장을 이어갑니다.
+        </p>
+      </motion.div>
+    </aside>
   );
 }
 
@@ -267,7 +305,13 @@ function SessionMenu({
         {user.username}
       </button>
       {open && (
-        <div className="session-panel" id="session-menu-panel">
+        <motion.div
+          className="session-panel"
+          id="session-menu-panel"
+          initial={{ opacity: 0, y: -4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+        >
           <Link to="/me" onClick={() => close(false)}>내 작업</Link>
           {user.is_admin && (
             <Link to="/admin" onClick={() => close(false)}>관리</Link>
@@ -281,7 +325,7 @@ function SessionMenu({
           <button type="button" disabled={loggingOut} onClick={onLogout}>
             {loggingOut ? "나가는 중…" : "로그아웃"}
           </button>
-        </div>
+        </motion.div>
       )}
     </div>
   );
@@ -423,218 +467,241 @@ function LoginScreen({
   if (mode === "requested") {
     return (
       <main className="auth-shell">
-        <section className="login-page page-enter">
-          <header className="login-heading">
-            <p className="eyebrow">에-라잇</p>
-            <h1>가입 요청이 접수되었습니다</h1>
-            <p>
-              관리자가 승인하면 입력하신 아이디와 비밀번호로 로그인할 수 있습니다.
-              승인까지 시간이 걸릴 수 있으니 조금 뒤에 다시 시도해 주세요.
-            </p>
-          </header>
-          <form className="login-form" onSubmit={(e) => e.preventDefault()}>
-            <button
-              className="auth-submit"
-              type="button"
-              onClick={() => switchMode("signin")}
+        <div className="auth-stage">
+          <AuthVisual />
+          <section className="login-page">
+            <motion.div
+              className="login-panel"
+              key="requested"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, ease: EASE_OUT_EXPO }}
             >
-              로그인 화면으로
-            </button>
-          </form>
-        </section>
+              <header className="login-heading">
+                <p className="eyebrow">에-라잇</p>
+                <h1>가입 요청이 접수되었습니다</h1>
+                <p>
+                  관리자가 승인하면 입력하신 아이디와 비밀번호로 로그인할 수 있습니다.
+                  승인까지 시간이 걸릴 수 있으니 조금 뒤에 다시 시도해 주세요.
+                </p>
+              </header>
+              <form className="login-form" onSubmit={(e) => e.preventDefault()}>
+                <button
+                  className="auth-submit"
+                  type="button"
+                  onClick={() => switchMode("signin")}
+                >
+                  로그인 화면으로
+                </button>
+              </form>
+            </motion.div>
+          </section>
+        </div>
         <LegalFooter />
       </main>
     );
   }
 
   const signupForm = mode === "signup";
+  const panelKey = `${mode}-${mustReplacePassword ? "replace" : "std"}`;
 
   return (
     <main className="auth-shell">
-      <section className="login-page page-enter">
-        <header className="login-heading">
-          <p className="eyebrow">에-라잇</p>
-          <h1>
-            {mustReplacePassword
-              ? "새 비밀번호 설정"
-              : signupForm ? "새 계정 요청" : "로그인"}
-          </h1>
-          <p>
-            {mustReplacePassword
-              ? "관리자가 만든 초기 비밀번호를 본인만 아는 비밀번호로 바꿔 주세요."
-              : signupForm
-                ? "요청하면 관리자 승인 뒤 계정이 열립니다. 비밀번호는 12자 이상입니다."
-                : "아이디와 비밀번호로 작업실에 들어갑니다."}
-          </p>
-        </header>
+      <div className="auth-stage">
+        <AuthVisual />
+        <section className="login-page">
+          <motion.div
+            className="login-panel"
+            key={panelKey}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, ease: EASE_OUT_EXPO }}
+          >
+            <header className="login-heading">
+              <p className="eyebrow">에-라잇</p>
+              <h1>
+                {mustReplacePassword
+                  ? "새 비밀번호 설정"
+                  : signupForm ? "새 계정 요청" : "로그인"}
+              </h1>
+              <p>
+                {mustReplacePassword
+                  ? "관리자가 만든 초기 비밀번호를 본인만 아는 비밀번호로 바꿔 주세요."
+                  : signupForm
+                    ? "요청하면 관리자 승인 뒤 계정이 열립니다. 비밀번호는 12자 이상입니다."
+                    : "아이디와 비밀번호로 작업실에 들어갑니다."}
+              </p>
+            </header>
 
-        {sessionExpired && !signupForm && (
-          <p className="session-expired" role="status">
-            세션이 만료되었습니다.
-          </p>
-        )}
-
-        {signupForm ? (
-          <form className="login-form" onSubmit={submitSignup}>
-            <label htmlFor="signup-username">
-              <span>아이디</span>
-              <input
-                id="signup-username"
-                name="username"
-                value={username}
-                autoComplete="username"
-                autoFocus
-                onChange={(event) => setUsername(event.target.value)}
-              />
-            </label>
-            <label htmlFor="signup-password">
-              <span>비밀번호</span>
-              <input
-                id="signup-password"
-                name="new-password"
-                type="password"
-                value={password}
-                minLength={12}
-                autoComplete="new-password"
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
-            <label htmlFor="signup-password-confirmation">
-              <span>비밀번호 확인</span>
-              <input
-                id="signup-password-confirmation"
-                type="password"
-                value={signupPasswordConfirmation}
-                minLength={12}
-                autoComplete="new-password"
-                onChange={(event) =>
-                  setSignupPasswordConfirmation(event.target.value)
-                }
-              />
-            </label>
-            <p className="form-hint">12자 이상, 두 입력이 같아야 합니다.</p>
-            {/* 동의 게이트(방침 제3조, 2026-09-12): 체크 없이는 요청이 나가지
-                않고, 서버도 같은 판본을 요구해 거부한다. 링크는 새 탭으로
-                연다 — 가입 폼의 입력이 라우트 이동으로 날아가는 것을 막는다. */}
-            <label className="consent-check" htmlFor="signup-consent">
-              <input
-                id="signup-consent"
-                type="checkbox"
-                checked={termsAgreed}
-                onChange={(event) => setTermsAgreed(event.target.checked)}
-              />
-              <span>
-                <Link to="/terms" target="_blank">이용약관</Link>과{" "}
-                <Link to="/privacy" target="_blank">개인정보처리방침</Link>
-                (버전 {TERMS_VERSION})을 확인했고 동의합니다.
-              </span>
-            </label>
-            {error !== null && (
-              <p className="login-error" role="alert">{error}</p>
+            {sessionExpired && !signupForm && (
+              <p className="session-expired" role="status">
+                세션이 만료되었습니다.
+              </p>
             )}
-            <button
-              className="auth-submit"
-              type="submit"
-              disabled={
-                username.trim() === "" || password.length < 12 ||
-                password !== signupPasswordConfirmation || !termsAgreed ||
-                submitting
-              }
-            >
-              {submitting ? "보내는 중…" : "가입 요청 보내기"}
-            </button>
-            <button
-              className="auth-switch"
-              type="button"
-              onClick={() => switchMode("signin")}
-            >
-              이미 계정이 있나요? 로그인
-            </button>
-          </form>
-        ) : (
-          <form className="login-form" onSubmit={submit}>
-            <label htmlFor="login-username">
-              <span>아이디</span>
-              <input
-                id="login-username"
-                name="username"
-                value={username}
-                autoComplete="username"
-                autoFocus
-                disabled={mustReplacePassword}
-                onChange={(event) => setUsername(event.target.value)}
-              />
-            </label>
-            <label htmlFor="login-password">
-              <span>비밀번호</span>
-              <input
-                id="login-password"
-                name="password"
-                type="password"
-                value={password}
-                disabled={mustReplacePassword}
-                autoComplete="current-password"
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
-            {mustReplacePassword && (
-              <>
-                <label htmlFor="login-new-password">
-                  <span>새 비밀번호</span>
+
+            {signupForm ? (
+              <form className="login-form" onSubmit={submitSignup}>
+                <label htmlFor="signup-username">
+                  <span>아이디</span>
                   <input
-                    id="login-new-password"
-                    type="password"
-                    value={newPassword}
-                    minLength={12}
-                    autoComplete="new-password"
+                    id="signup-username"
+                    name="username"
+                    value={username}
+                    autoComplete="username"
                     autoFocus
-                    onChange={(event) => setNewPassword(event.target.value)}
+                    onChange={(event) => setUsername(event.target.value)}
                   />
                 </label>
-                <label htmlFor="login-new-password-confirmation">
-                  <span>새 비밀번호 확인</span>
+                <label htmlFor="signup-password">
+                  <span>비밀번호</span>
                   <input
-                    id="login-new-password-confirmation"
+                    id="signup-password"
+                    name="new-password"
                     type="password"
-                    value={newPasswordConfirmation}
+                    value={password}
                     minLength={12}
                     autoComplete="new-password"
-                    onChange={(event) => setNewPasswordConfirmation(event.target.value)}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </label>
+                <label htmlFor="signup-password-confirmation">
+                  <span>비밀번호 확인</span>
+                  <input
+                    id="signup-password-confirmation"
+                    type="password"
+                    value={signupPasswordConfirmation}
+                    minLength={12}
+                    autoComplete="new-password"
+                    onChange={(event) =>
+                      setSignupPasswordConfirmation(event.target.value)
+                    }
                   />
                 </label>
                 <p className="form-hint">12자 이상, 두 입력이 같아야 합니다.</p>
-              </>
+                {/* 동의 게이트(방침 제3조, 2026-09-12): 체크 없이는 요청이 나가지
+                    않고, 서버도 같은 판본을 요구해 거부한다. 링크는 새 탭으로
+                    연다 — 가입 폼의 입력이 라우트 이동으로 날아가는 것을 막는다. */}
+                <label className="consent-check" htmlFor="signup-consent">
+                  <input
+                    id="signup-consent"
+                    type="checkbox"
+                    checked={termsAgreed}
+                    onChange={(event) => setTermsAgreed(event.target.checked)}
+                  />
+                  <span>
+                    <Link to="/terms" target="_blank">이용약관</Link>과{" "}
+                    <Link to="/privacy" target="_blank">개인정보처리방침</Link>
+                    (버전 {TERMS_VERSION})을 확인했고 동의합니다.
+                  </span>
+                </label>
+                {error !== null && (
+                  <p className="login-error" role="alert">{error}</p>
+                )}
+                <button
+                  className="auth-submit"
+                  type="submit"
+                  disabled={
+                    username.trim() === "" || password.length < 12 ||
+                    password !== signupPasswordConfirmation || !termsAgreed ||
+                    submitting
+                  }
+                >
+                  {submitting ? "보내는 중…" : "가입 요청 보내기"}
+                </button>
+                <button
+                  className="auth-switch"
+                  type="button"
+                  onClick={() => switchMode("signin")}
+                >
+                  이미 계정이 있나요? 로그인
+                </button>
+              </form>
+            ) : (
+              <form className="login-form" onSubmit={submit}>
+                <label htmlFor="login-username">
+                  <span>아이디</span>
+                  <input
+                    id="login-username"
+                    name="username"
+                    value={username}
+                    autoComplete="username"
+                    autoFocus
+                    disabled={mustReplacePassword}
+                    onChange={(event) => setUsername(event.target.value)}
+                  />
+                </label>
+                <label htmlFor="login-password">
+                  <span>비밀번호</span>
+                  <input
+                    id="login-password"
+                    name="password"
+                    type="password"
+                    value={password}
+                    disabled={mustReplacePassword}
+                    autoComplete="current-password"
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </label>
+                {mustReplacePassword && (
+                  <>
+                    <label htmlFor="login-new-password">
+                      <span>새 비밀번호</span>
+                      <input
+                        id="login-new-password"
+                        type="password"
+                        value={newPassword}
+                        minLength={12}
+                        autoComplete="new-password"
+                        autoFocus
+                        onChange={(event) => setNewPassword(event.target.value)}
+                      />
+                    </label>
+                    <label htmlFor="login-new-password-confirmation">
+                      <span>새 비밀번호 확인</span>
+                      <input
+                        id="login-new-password-confirmation"
+                        type="password"
+                        value={newPasswordConfirmation}
+                        minLength={12}
+                        autoComplete="new-password"
+                        onChange={(event) => setNewPasswordConfirmation(event.target.value)}
+                      />
+                    </label>
+                    <p className="form-hint">12자 이상, 두 입력이 같아야 합니다.</p>
+                  </>
+                )}
+                {error !== null && (
+                  <p className="login-error" role="alert">{error}</p>
+                )}
+                <button
+                  className="auth-submit"
+                  type="submit"
+                  disabled={
+                    username.trim() === "" || password === "" || submitting ||
+                    (mustReplacePassword &&
+                      (newPassword.length < 12 || newPassword !== newPasswordConfirmation))
+                  }
+                >
+                  {submitting
+                    ? "확인하는 중…"
+                    : mustReplacePassword ? "비밀번호 바꾸고 입장" : "작업실 입장"}
+                </button>
+                {/* 승인제(2026-08-22): 요청은 누구나 — 승인은 관리자. 비밀번호 교체
+                    분기에서는 숨긴다(그 흐름의 다음 단계는 교체지 가입이 아니다). */}
+                {!mustReplacePassword && (
+                  <button
+                    className="auth-switch"
+                    type="button"
+                    onClick={() => switchMode("signup")}
+                  >
+                    계정이 없나요? 새 계정 요청
+                  </button>
+                )}
+              </form>
             )}
-            {error !== null && (
-              <p className="login-error" role="alert">{error}</p>
-            )}
-            <button
-              className="auth-submit"
-              type="submit"
-              disabled={
-                username.trim() === "" || password === "" || submitting ||
-                (mustReplacePassword &&
-                  (newPassword.length < 12 || newPassword !== newPasswordConfirmation))
-              }
-            >
-              {submitting
-                ? "확인하는 중…"
-                : mustReplacePassword ? "비밀번호 바꾸고 입장" : "작업실 입장"}
-            </button>
-            {/* 승인제(2026-08-22): 요청은 누구나 — 승인은 관리자. 비밀번호 교체
-                분기에서는 숨긴다(그 흐름의 다음 단계는 교체지 가입이 아니다). */}
-            {!mustReplacePassword && (
-              <button
-                className="auth-switch"
-                type="button"
-                onClick={() => switchMode("signup")}
-              >
-                계정이 없나요? 새 계정 요청
-              </button>
-            )}
-          </form>
-        )}
-      </section>
+          </motion.div>
+        </section>
+      </div>
       <LegalFooter />
     </main>
   );
