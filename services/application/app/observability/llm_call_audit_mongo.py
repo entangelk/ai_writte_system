@@ -67,6 +67,9 @@ def _doc(call: StoredLlmCall) -> dict:
         "latency_ms": call.latency_ms,
         "error_type": call.error_type,
         "created_at": call.created_at,
+        "finish_reason": call.finish_reason,
+        "repair_attempt": call.repair_attempt,
+        "repair_parent_call_id": call.repair_parent_call_id,
     }
 
 
@@ -90,4 +93,7 @@ def _call(doc: dict) -> StoredLlmCall:
         latency_ms=doc.get("latency_ms", 0),
         error_type=doc.get("error_type"),
         created_at=doc["created_at"],
+        finish_reason=doc.get("finish_reason"),
+        repair_attempt=doc.get("repair_attempt"),
+        repair_parent_call_id=doc.get("repair_parent_call_id"),
     )

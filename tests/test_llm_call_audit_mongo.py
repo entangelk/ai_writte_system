@@ -64,7 +64,9 @@ class _Client:
 def _call(call_id, *, project="p", minute=0, call_site="writing_gate",
           decision="pass", score=1.0, outcome="success", error_type=None,
           prompt_tokens=200, completion_tokens=22,
-          context_window=16384, max_output_tokens=6144):
+          context_window=16384, max_output_tokens=6144,
+          finish_reason="stop", repair_attempt=None,
+          repair_parent_call_id=None):
     # 분해를 **비어 있지 않게** 싣는 것이 중요하다. 둘 다 None이면 매퍼가 필드를
     # 통째로 빠뜨려도 None == None으로 왕복 비교를 통과한다(실측: 저장에서 두 필드를
     # 지워도 5건 전부 green이었다).
@@ -76,6 +78,8 @@ def _call(call_id, *, project="p", minute=0, call_site="writing_gate",
         created_at=datetime(2026, 7, 24, 0, minute, tzinfo=UTC),
         prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
         context_window=context_window, max_output_tokens=max_output_tokens,
+        finish_reason=finish_reason, repair_attempt=repair_attempt,
+        repair_parent_call_id=repair_parent_call_id,
     )
 
 
@@ -188,6 +192,30 @@ class MongoLlmCallAuditRepositoryTest(unittest.TestCase):
         self.assertIsNone(restored.completion_tokens)
         # 합은 여전히 읽힌다 — 옛 레코드도 총량 집계에는 계속 기여한다.
         self.assertEqual(restored.total_tokens, 222)
+
+    def test_repair_chain_fields_round_trip_and_legacy_reads_unknown(self):
+        # Under-strict: non-None repair-chain fields survive _doc↔_call.
+        repaired = _call(
+            "llmc:rep",
+            call_site="analysis_extractor",
+            finish_reason="length",
+            repair_attempt=1,
+            repair_parent_call_id="llmc:init",
+        )
+        self.repo.add(repaired)
+        [restored] = self.repo.list_for_project("p")
+        self.assertEqual(restored, repaired)
+
+        # Over-strict / legacy compat: old docs without the three fields read None,
+        # never defaulting to "stop" or 0.
+        legacy_doc = self.collection.docs["llmc:rep"]
+        legacy_doc.pop("finish_reason")
+        legacy_doc.pop("repair_attempt")
+        legacy_doc.pop("repair_parent_call_id")
+        [legacy] = self.repo.list_for_project("p")
+        self.assertIsNone(legacy.finish_reason)
+        self.assertIsNone(legacy.repair_attempt)
+        self.assertIsNone(legacy.repair_parent_call_id)
 
 
 if __name__ == "__main__":

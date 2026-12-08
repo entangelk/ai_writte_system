@@ -276,17 +276,21 @@ class CompareJudgeRecordsEveryTurnTest(unittest.TestCase):
         self.assertEqual({c.outcome for c in calls},
                          {LlmCallOutcome.SUCCESS.value})
 
-    def test_a_repaired_verdict_leaves_two_records_both_successful(self):
-        # The recovered first call stays ``success``: the pair was judged, and
-        # counting it as a failure would understate the success rate. Repair
-        # frequency reads off "two rows under one correlation_id" instead.
+    def test_a_repaired_verdict_leaves_two_records_linked_by_parent(self):
+        # Repair observability (Option A): the rejected initial response is
+        # parse_error (attempt 0) and the recovered repair is success (attempt 1)
+        # linked via repair_parent_call_id.
         audit = _audit()
         judge = self._judge("not json", _judge_content())
         self._run(judge, audit)
-        calls = audit.list_calls("project-1")
+        calls = sorted(audit.list_calls("project-1"), key=lambda c: c.created_at)
         self.assertEqual(len(calls), 2)
-        self.assertEqual({c.outcome for c in calls},
-                         {LlmCallOutcome.SUCCESS.value})
+        self.assertEqual(calls[0].outcome, LlmCallOutcome.PARSE_ERROR.value)
+        self.assertEqual(calls[0].repair_attempt, 0)
+        self.assertIsNone(calls[0].repair_parent_call_id)
+        self.assertEqual(calls[1].outcome, LlmCallOutcome.SUCCESS.value)
+        self.assertEqual(calls[1].repair_attempt, 1)
+        self.assertEqual(calls[1].repair_parent_call_id, calls[0].id)
 
     def test_a_clean_verdict_leaves_exactly_one_record(self):
         # Over-strict guard for the above: a second row must mean a repair
@@ -335,10 +339,14 @@ class ParseErrorReclassificationTest(unittest.TestCase):
         asyncio.run(run())
         calls = sorted(audit.list_calls("project-1"), key=lambda c: c.created_at)
         self.assertEqual(len(calls), 2)
-        # The first attempt was recovered-by-retry, not a failure of its own.
-        self.assertEqual(calls[0].outcome, LlmCallOutcome.SUCCESS.value)
+        # Repair observability (Option A): both the initial rejected output and
+        # the failed repair are parse_error, linked via repair_parent_call_id.
+        self.assertEqual(calls[0].outcome, LlmCallOutcome.PARSE_ERROR.value)
+        self.assertEqual(calls[0].repair_attempt, 0)
         self.assertEqual(calls[1].outcome, LlmCallOutcome.PARSE_ERROR.value)
         self.assertEqual(calls[1].error_type, "InvalidJudgeResult")
+        self.assertEqual(calls[1].repair_attempt, 1)
+        self.assertEqual(calls[1].repair_parent_call_id, calls[0].id)
 
     def test_a_provider_failure_is_never_relabelled_as_parse_error(self):
         # Over-strict guard, and the reason the operation is named rather than a

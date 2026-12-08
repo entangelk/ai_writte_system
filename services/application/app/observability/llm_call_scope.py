@@ -68,6 +68,48 @@ class PendingLlmCall:
     # Domain verdicts the provider cannot see; filled in by ``annotate_last``.
     decision: str | None = None
     gate_quality_score: float | None = None
+    # Repair-chain observability (observability-repair-chain-decisions.md, Option A).
+    finish_reason: str | None = None
+    repair_attempt: int | None = None
+    repair_parent_call_id: str | None = None
+    repair_parent: PendingLlmCall | None = None
+
+
+@dataclass
+class RepairAttemptHandle:
+    """Captures the ``PendingLlmCall`` recorded inside ``repair_attempt_scope``."""
+
+    attempt: int
+    parent: PendingLlmCall | None = None
+    call: PendingLlmCall | None = None
+
+
+_REPAIR_ATTEMPT: contextvars.ContextVar[RepairAttemptHandle | None] = (
+    contextvars.ContextVar("llm_repair_attempt", default=None)
+)
+
+
+@contextmanager
+def repair_attempt_scope(
+    attempt: int, *, parent: PendingLlmCall | None = None
+) -> Iterator[RepairAttemptHandle]:
+    """Tag provider calls inside this block with repair attempt and parent link."""
+    handle = RepairAttemptHandle(attempt=attempt, parent=parent)
+    token = _REPAIR_ATTEMPT.set(handle)
+    try:
+        yield handle
+    finally:
+        _REPAIR_ATTEMPT.reset(token)
+
+
+def mark_pending_parse_error(
+    call: PendingLlmCall | None, error_type: str
+) -> None:
+    """Reclassify a specific provider-answered pending call as ``parse_error``."""
+    if call is None or call.outcome is not LlmCallOutcome.SUCCESS:
+        return
+    call.outcome = LlmCallOutcome.PARSE_ERROR
+    call.error_type = error_type
 
 
 class LlmCallScope:
@@ -227,8 +269,12 @@ def _flush(audit: LlmCallAuditService | None, scope: LlmCallScope) -> None:
     if audit is None:
         return
     try:
+        recorded_ids: dict[int, str] = {}
         for call in scope.calls:
-            audit.record(
+            parent_id = call.repair_parent_call_id
+            if parent_id is None and call.repair_parent is not None:
+                parent_id = recorded_ids.get(id(call.repair_parent))
+            stored = audit.record(
                 project_id=scope.project_id,
                 call_site=call.call_site,
                 correlation_id=scope.correlation_id,
@@ -243,7 +289,11 @@ def _flush(audit: LlmCallAuditService | None, scope: LlmCallScope) -> None:
                 max_output_tokens=call.max_output_tokens,
                 latency_ms=call.latency_ms,
                 error_type=call.error_type,
+                finish_reason=call.finish_reason,
+                repair_attempt=call.repair_attempt,
+                repair_parent_call_id=parent_id,
             )
+            recorded_ids[id(call)] = stored.id
     except Exception:  # noqa: BLE001 — deliberate isolation boundary
         return
 
@@ -262,11 +312,12 @@ class ObservedProvider:
             # use). Forward untouched rather than invent a project_id — a
             # record attributed to a guessed workflow is worse than no record.
             return await self._inner.generate(request)
+        repair = _REPAIR_ATTEMPT.get()
         started = time.perf_counter()
         try:
             result = await self._inner.generate(request)
         except ProviderError as exc:
-            scope.add(PendingLlmCall(
+            pending = PendingLlmCall(
                 call_site=self._call_site,
                 outcome=LlmCallOutcome.PROVIDER_ERROR,
                 error_type=exc.code.value,
@@ -274,9 +325,16 @@ class ObservedProvider:
                 # 실패한 호출이 얼마를 요구했는지는 자원 분석에 유효한 정보다.
                 max_output_tokens=getattr(request, "max_tokens", None),
                 latency_ms=_elapsed_ms(started),
-            ))
+                finish_reason=None,
+                repair_attempt=repair.attempt if repair is not None else None,
+                repair_parent=repair.parent if repair is not None else None,
+            )
+            if repair is not None:
+                repair.call = pending
+            scope.add(pending)
             raise
-        scope.add(PendingLlmCall(
+        raw_finish = getattr(result, "finish_reason", None)
+        pending = PendingLlmCall(
             call_site=self._call_site,
             outcome=LlmCallOutcome.SUCCESS,
             model=result.model,
@@ -286,7 +344,15 @@ class ObservedProvider:
             context_window=getattr(result, "context_window", None),
             max_output_tokens=getattr(request, "max_tokens", None),
             latency_ms=_elapsed_ms(started),
-        ))
+            finish_reason=(
+                raw_finish if isinstance(raw_finish, str) and raw_finish else None
+            ),
+            repair_attempt=repair.attempt if repair is not None else None,
+            repair_parent=repair.parent if repair is not None else None,
+        )
+        if repair is not None:
+            repair.call = pending
+        scope.add(pending)
         return result
 
 

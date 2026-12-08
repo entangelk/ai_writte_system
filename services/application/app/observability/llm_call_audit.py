@@ -142,6 +142,11 @@ class StoredLlmCall:
     # 지어낸 숫자 위에서 계산된다.
     context_window: int | None = None
     max_output_tokens: int | None = None
+    # repair 연쇄 관측(observability-repair-chain-decisions.md, Option A):
+    # 모두 nullable/후행 호환. 과거 행의 None은 "모른다"이며 stop이나 0으로 채우지 않는다.
+    finish_reason: str | None = None
+    repair_attempt: int | None = None
+    repair_parent_call_id: str | None = None
 
 
 class LlmCallAuditRepository(Protocol):
@@ -208,6 +213,9 @@ class LlmCallAuditService:
         max_output_tokens: int | None = None,
         latency_ms: int = 0,
         error_type: str | None = None,
+        finish_reason: str | None = None,
+        repair_attempt: int | None = None,
+        repair_parent_call_id: str | None = None,
     ) -> StoredLlmCall:
         call = StoredLlmCall(
             id=self._id_factory(),
@@ -226,6 +234,9 @@ class LlmCallAuditService:
             latency_ms=latency_ms,
             error_type=error_type,
             created_at=self._clock(),
+            finish_reason=finish_reason,
+            repair_attempt=repair_attempt,
+            repair_parent_call_id=repair_parent_call_id,
         )
         self._repo.add(call)
         return call

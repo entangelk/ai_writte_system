@@ -411,15 +411,19 @@ class ExtractorRepairIsRecordedTest(unittest.TestCase):
         drafts = self._run(provider, audit)
         self.assertEqual(len(drafts), 1)          # the caller still succeeds
         self.assertEqual(provider.calls, 2)       # …after two provider calls
-        calls = audit.list_calls("p1")
+        calls = sorted(audit.list_calls("p1"), key=lambda c: c.created_at)
         self.assertEqual(len(calls), 2)           # …and both are visible
         self.assertEqual({c.call_site for c in calls},
                          {LlmCallSite.ANALYSIS_EXTRACTOR.value})
         self.assertEqual({c.correlation_id for c in calls}, {"job-1"})
-        # Both were provider successes — the first call's *content* was bad,
-        # which is a domain verdict the provider layer does not claim to know.
-        self.assertEqual({c.outcome for c in calls},
-                         {LlmCallOutcome.SUCCESS.value})
+        # Repair observability (Option A): the rejected initial response is
+        # recorded as parse_error (attempt 0), linked to the recovered repair (attempt 1).
+        self.assertEqual(calls[0].outcome, LlmCallOutcome.PARSE_ERROR.value)
+        self.assertEqual(calls[0].repair_attempt, 0)
+        self.assertIsNone(calls[0].repair_parent_call_id)
+        self.assertEqual(calls[1].outcome, LlmCallOutcome.SUCCESS.value)
+        self.assertEqual(calls[1].repair_attempt, 1)
+        self.assertEqual(calls[1].repair_parent_call_id, calls[0].id)
 
     def test_a_clean_extraction_leaves_exactly_one_record(self):
         # Over-strict guard: the second record must appear only when a repair

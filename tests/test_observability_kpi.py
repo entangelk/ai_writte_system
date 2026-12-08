@@ -406,6 +406,9 @@ class KpiEndpointTest(unittest.TestCase):
             # 이 픽스처는 창을 모르므로 **판정 대상이 0건**이다 — 경고 0이 "빠듯한 호출이
             # 없었다"가 아니라 "판정할 수 없었다"임을 분모가 말한다(K-3).
             "thin_headroom_calls": 0, "headroom_considered": 0,
+            "length_repair_attempts": 0, "length_repair_recoveries": 0,
+            "length_repair_recovery_rate": None, "length_repair_tokens": 0,
+            "length_repair_latency_ms": 0,
         })
         self.assertEqual(body["sites"], [{
             "call_site": "writing_gate", "calls": 2, "success": 1,
@@ -413,6 +416,9 @@ class KpiEndpointTest(unittest.TestCase):
             "tokens_counted_from": 1, "avg_latency_ms": 300,
             "correlations": 1, "multi_call_correlations": 1,
             "thin_headroom_calls": 0, "headroom_considered": 0,
+            "length_repair_attempts": 0, "length_repair_recoveries": 0,
+            "length_repair_recovery_rate": None, "length_repair_tokens": 0,
+            "length_repair_latency_ms": 0,
         }])
         self.assertEqual(body["gate"], {"scored_calls": 1, "avg_quality_score": 1.0})
         self.assertEqual(body["loop"],
@@ -611,6 +617,9 @@ class AdminKpiEndpointTest(unittest.TestCase):
             "calls": 2, "success": 1, "provider_error": 1, "parse_error": 0,
             "total_tokens": 100, "tokens_counted_from": 1,
             "thin_headroom_calls": 0, "headroom_considered": 0,
+            "length_repair_attempts": 0, "length_repair_recoveries": 0,
+            "length_repair_recovery_rate": None, "length_repair_tokens": 0,
+            "length_repair_latency_ms": 0,
         })
         self.assertEqual(body["sites"], [{
             "call_site": "writing_gate", "calls": 2, "success": 1,
@@ -618,6 +627,9 @@ class AdminKpiEndpointTest(unittest.TestCase):
             "tokens_counted_from": 1, "avg_latency_ms": 300,
             "correlations": 2, "multi_call_correlations": 0,
             "thin_headroom_calls": 0, "headroom_considered": 0,
+            "length_repair_attempts": 0, "length_repair_recoveries": 0,
+            "length_repair_recovery_rate": None, "length_repair_tokens": 0,
+            "length_repair_latency_ms": 0,
         }])
         self.assertEqual(body["gate"], {"scored_calls": 1, "avg_quality_score": 1.0})
         self.assertEqual(body["loop"],

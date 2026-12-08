@@ -106,6 +106,12 @@ class SiteKpi:
     # 붙어 있는지**가 곧 다음 거부가 어디서 날지이기 때문이다(실측: report가 그 자리였다).
     thin_headroom_calls: int
     headroom_considered: int
+    # finish_reason=length 뒤 repair 연쇄 집계(observability-repair-chain-decisions.md).
+    length_repair_attempts: int = 0
+    length_repair_recoveries: int = 0
+    length_repair_recovery_rate: float | None = None
+    length_repair_tokens: int | None = 0
+    length_repair_latency_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +125,11 @@ class TotalsKpi:
     # 창 헤드룸이 빠듯한 호출 수와 **그 판정이 가능했던 행 수**(분모).
     thin_headroom_calls: int
     headroom_considered: int
+    length_repair_attempts: int = 0
+    length_repair_recoveries: int = 0
+    length_repair_recovery_rate: float | None = None
+    length_repair_tokens: int | None = 0
+    length_repair_latency_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,8 +254,45 @@ def _thin_headroom(calls: Sequence[StoredLlmCall]) -> int:
     )
 
 
+def _length_repair_stats(
+    calls: Sequence[StoredLlmCall],
+) -> tuple[int, int, float | None, int | None, int]:
+    """`finish_reason == "length"` 최초 호출에 연결된 repair 연쇄를 접는다.
+
+    ``stop`` 이나 ``None``(미상/과거 행) 부모의 repair는 제외한다. repair 행 전부가
+    ``provider_error`` 여서 토큰 사용량을 모르면 ``length_repair_tokens`` 는 ``None`` 이다.
+    """
+    by_id = {call.id: call for call in calls}
+    length_repairs = [
+        call for call in calls
+        if call.repair_attempt == 1
+        and call.repair_parent_call_id is not None
+        and (parent := by_id.get(call.repair_parent_call_id)) is not None
+        and parent.project_id == call.project_id
+        and parent.call_site == call.call_site
+        and parent.finish_reason == "length"
+    ]
+    attempts = len(length_repairs)
+    if attempts == 0:
+        return 0, 0, None, 0, 0
+    recoveries = sum(
+        1 for call in length_repairs
+        if call.outcome == LlmCallOutcome.SUCCESS.value
+    )
+    counted = [
+        call for call in length_repairs
+        if call.outcome in TOKEN_COUNTED_OUTCOMES
+    ]
+    tokens = sum(call.total_tokens for call in counted) if counted else None
+    latency_ms = sum(call.latency_ms for call in length_repairs)
+    return attempts, recoveries, recoveries / attempts, tokens, latency_ms
+
+
 def _totals(calls: Sequence[StoredLlmCall]) -> TotalsKpi:
     counted = [c for c in calls if c.outcome in TOKEN_COUNTED_OUTCOMES]
+    lr_attempts, lr_recoveries, lr_rate, lr_tokens, lr_latency = (
+        _length_repair_stats(calls)
+    )
     return TotalsKpi(
         calls=len(calls),
         success=_count(calls, LlmCallOutcome.SUCCESS),
@@ -254,12 +302,20 @@ def _totals(calls: Sequence[StoredLlmCall]) -> TotalsKpi:
         tokens_counted_from=len(counted),
         thin_headroom_calls=_thin_headroom(calls),
         headroom_considered=len(_headroom_rows(calls)),
+        length_repair_attempts=lr_attempts,
+        length_repair_recoveries=lr_recoveries,
+        length_repair_recovery_rate=lr_rate,
+        length_repair_tokens=lr_tokens,
+        length_repair_latency_ms=lr_latency,
     )
 
 
 def _site_kpi(call_site: str, calls: Sequence[StoredLlmCall]) -> SiteKpi:
     counted = [c for c in calls if c.outcome in TOKEN_COUNTED_OUTCOMES]
     per_correlation = _rows_per_correlation(calls)
+    lr_attempts, lr_recoveries, lr_rate, lr_tokens, lr_latency = (
+        _length_repair_stats(calls)
+    )
     return SiteKpi(
         call_site=call_site,
         calls=len(calls),
@@ -280,6 +336,11 @@ def _site_kpi(call_site: str, calls: Sequence[StoredLlmCall]) -> SiteKpi:
         ),
         thin_headroom_calls=_thin_headroom(calls),
         headroom_considered=len(_headroom_rows(calls)),
+        length_repair_attempts=lr_attempts,
+        length_repair_recoveries=lr_recoveries,
+        length_repair_recovery_rate=lr_rate,
+        length_repair_tokens=lr_tokens,
+        length_repair_latency_ms=lr_latency,
     )
 
 

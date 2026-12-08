@@ -31,6 +31,11 @@ from services.application.app.analysis.schema import (
 )
 from services.application.app.analysis.schema import InvalidAnalysisPayload
 from services.application.app.core_sot.models import SourceRef
+from services.application.app.observability.llm_call_scope import (
+    PendingLlmCall,
+    mark_pending_parse_error,
+    repair_attempt_scope,
+)
 from services.application.app.writing.json_extract import strip_code_fence
 from services.llm_gateway.app.payload import ChatCompletionRequest, ChatMessage
 from services.llm_gateway.app.provider import LLMProvider
@@ -150,7 +155,8 @@ class VersionedPromptAnalysisExtractionAdapter:
         except (PromptTemplateError, AnalysisPromptBuildError) as exc:
             raise AnalysisExtractionError(str(exc)) from exc
 
-        result = await self._provider.generate(request)
+        with repair_attempt_scope(0) as initial_attempt:
+            result = await self._provider.generate(request)
         try:
             # v7: 모델은 요청 로컬 순번만 내고, 영속 id/span/quote/hash는 서버가
             # 원본 SourceRef에서 조립한다. 서버 id는 LLM 요청에 들어가지 않는다.
@@ -160,12 +166,14 @@ class VersionedPromptAnalysisExtractionAdapter:
                     candidate_id for candidate_id, _ in snapshot.open_questions),
             )
         except AnalysisExtractionError as first_error:
+            mark_pending_parse_error(initial_attempt.call, type(first_error).__name__)
             return await self._repair_once(
                 request=request,
                 error=str(first_error),
                 source_refs=source_refs,
                 open_question_ids=tuple(
                     candidate_id for candidate_id, _ in snapshot.open_questions),
+                parent_call=initial_attempt.call,
             )
 
     async def _repair_once(
@@ -175,18 +183,24 @@ class VersionedPromptAnalysisExtractionAdapter:
         error: str,
         source_refs: tuple[SourceRef, ...],
         open_question_ids: tuple[str, ...] = (),
+        parent_call: PendingLlmCall | None = None,
     ) -> tuple[AnalysisCandidateDraft, ...]:
-        repair = await self._provider.generate(
-            _repair_request(
-                original_request=request,
-                parser_error=error,
+        with repair_attempt_scope(1, parent=parent_call) as repair_attempt:
+            repair = await self._provider.generate(
+                _repair_request(
+                    original_request=request,
+                    parser_error=error,
+                )
             )
-        )
         # v1.9.6: repair 도 본 요청의 open_questions(같은 순번)를 다시 실으므로
         # 회수 지목을 같은 id 열로 푼다.
-        return parse_analysis_extraction(
-            repair.content, source_refs=source_refs,
-            open_question_ids=open_question_ids)
+        try:
+            return parse_analysis_extraction(
+                repair.content, source_refs=source_refs,
+                open_question_ids=open_question_ids)
+        except AnalysisExtractionError as second_error:
+            mark_pending_parse_error(repair_attempt.call, type(second_error).__name__)
+            raise
 
 
 def parse_analysis_extraction(

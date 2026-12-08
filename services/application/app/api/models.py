@@ -1136,6 +1136,12 @@ class ObservabilityKpiSitePayload(BaseModel):
     # "창을 아는 호출이 없었다"를 구분할 수 있다.
     thin_headroom_calls: int
     headroom_considered: int
+    # finish_reason=length 뒤 repair 연쇄 집계(observability-repair-chain-decisions.md).
+    length_repair_attempts: int = 0
+    length_repair_recoveries: int = 0
+    length_repair_recovery_rate: float | None = None
+    length_repair_tokens: int | None = 0
+    length_repair_latency_ms: int = 0
 
 
 class ObservabilityKpiTotalsPayload(BaseModel):
@@ -1147,6 +1153,11 @@ class ObservabilityKpiTotalsPayload(BaseModel):
     tokens_counted_from: int
     thin_headroom_calls: int
     headroom_considered: int
+    length_repair_attempts: int = 0
+    length_repair_recoveries: int = 0
+    length_repair_recovery_rate: float | None = None
+    length_repair_tokens: int | None = 0
+    length_repair_latency_ms: int = 0
 
 
 class ObservabilityKpiGatePayload(BaseModel):

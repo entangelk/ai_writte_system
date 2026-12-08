@@ -30,6 +30,10 @@ from services.llm_gateway.app.payload import (
     ChatCompletionRequest,
     ChatMessage,
 )
+from services.application.app.observability.llm_call_scope import (
+    mark_pending_parse_error,
+    repair_attempt_scope,
+)
 from services.application.app.writing.metering import MeteredCallError, add_usage
 from services.application.app.writing.json_extract import strip_code_fence
 from services.llm_gateway.app.provider import LLMProvider, TokenUsage
@@ -142,25 +146,30 @@ class TerminalJsonWritingRetrievalPlanner:
             template=template.template,
             allowed_needs=allowed_needs,
         )
-        result = await self._provider.generate(chat_request)
+        with repair_attempt_scope(0) as initial_attempt:
+            result = await self._provider.generate(chat_request)
         try:
             return parse_writing_retrieval_plan(
                 result.content, allowed_needs=allowed_needs
             ), result.usage
         except InvalidWritingRetrievalPlan as first:
+            mark_pending_parse_error(initial_attempt.call, type(first).__name__)
             try:
-                repair = await self._provider.generate(ChatCompletionRequest(
-                    messages=(
-                        ChatMessage(role="system", content=TEMPLATE),
-                        ChatMessage(role="user", content=json.dumps({
-                            "invalid": result.content,
-                            "error": str(first),
-                        }, ensure_ascii=False)),
-                    ),
-                    model=self._model,
-                    max_tokens=self._max_tokens,
-                    thinking=False,
-                ))
+                with repair_attempt_scope(
+                    1, parent=initial_attempt.call
+                ) as repair_attempt:
+                    repair = await self._provider.generate(ChatCompletionRequest(
+                        messages=(
+                            ChatMessage(role="system", content=TEMPLATE),
+                            ChatMessage(role="user", content=json.dumps({
+                                "invalid": result.content,
+                                "error": str(first),
+                            }, ensure_ascii=False)),
+                        ),
+                        model=self._model,
+                        max_tokens=self._max_tokens,
+                        thinking=False,
+                    ))
             except Exception as exc:
                 raise MeteredCallError(exc, result.usage) from exc
             usage = add_usage(result.usage, repair.usage)
@@ -169,6 +178,7 @@ class TerminalJsonWritingRetrievalPlanner:
                     repair.content, allowed_needs=allowed_needs
                 ), usage
             except InvalidWritingRetrievalPlan as second:
+                mark_pending_parse_error(repair_attempt.call, type(second).__name__)
                 raise MeteredCallError(second, usage) from second
 
     def _request(self, *, request, candidate, findings, template, allowed_needs):

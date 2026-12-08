@@ -36,6 +36,10 @@ from services.application.app.analysis.prompt_templates import (
     PromptTemplateError,
     PromptTemplateService,
 )
+from services.application.app.observability.llm_call_scope import (
+    mark_pending_parse_error,
+    repair_attempt_scope,
+)
 from services.application.app.writing.json_extract import strip_code_fence
 from services.llm_gateway.app.payload import ChatCompletionRequest, ChatMessage
 from services.llm_gateway.app.provider import LLMProvider
@@ -115,20 +119,26 @@ class TerminalJsonSearchPlanner:
             model=self._model,
             max_tokens=self._max_tokens,
         )
-        result = await self._provider.generate(chat_request)
+        with repair_attempt_scope(0) as initial_attempt:
+            result = await self._provider.generate(chat_request)
         try:
             return parse_search_plan(result.content, request.project_id)
         except SearchPlanParseError as first_error:
-            repair = await self._provider.generate(
-                _repair_request(
-                    original_request=chat_request,
-                    invalid_content=result.content,
-                    parser_error=str(first_error),
+            mark_pending_parse_error(initial_attempt.call, type(first_error).__name__)
+            with repair_attempt_scope(1, parent=initial_attempt.call) as repair_attempt:
+                repair = await self._provider.generate(
+                    _repair_request(
+                        original_request=chat_request,
+                        invalid_content=result.content,
+                        parser_error=str(first_error),
+                    )
                 )
-            )
             try:
                 return parse_search_plan(repair.content, request.project_id)
             except SearchPlanParseError as second_error:
+                mark_pending_parse_error(
+                    repair_attempt.call, ContextSearchFailed.__name__
+                )
                 raise ContextSearchFailed(
                     ContextSearchErrorType.LLM_ERROR,
                     f"planner produced an invalid SearchPlan: {second_error}",

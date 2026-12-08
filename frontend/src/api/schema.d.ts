@@ -2529,6 +2529,28 @@ export interface components {
             correlations: number;
             /** Headroom Considered */
             headroom_considered: number;
+            /**
+             * Length Repair Attempts
+             * @default 0
+             */
+            length_repair_attempts: number;
+            /**
+             * Length Repair Latency Ms
+             * @default 0
+             */
+            length_repair_latency_ms: number;
+            /**
+             * Length Repair Recoveries
+             * @default 0
+             */
+            length_repair_recoveries: number;
+            /** Length Repair Recovery Rate */
+            length_repair_recovery_rate?: number | null;
+            /**
+             * Length Repair Tokens
+             * @default 0
+             */
+            length_repair_tokens: number | null;
             /** Multi Call Correlations */
             multi_call_correlations: number;
             /** Parse Error */
@@ -2550,6 +2572,28 @@ export interface components {
             calls: number;
             /** Headroom Considered */
             headroom_considered: number;
+            /**
+             * Length Repair Attempts
+             * @default 0
+             */
+            length_repair_attempts: number;
+            /**
+             * Length Repair Latency Ms
+             * @default 0
+             */
+            length_repair_latency_ms: number;
+            /**
+             * Length Repair Recoveries
+             * @default 0
+             */
+            length_repair_recoveries: number;
+            /** Length Repair Recovery Rate */
+            length_repair_recovery_rate?: number | null;
+            /**
+             * Length Repair Tokens
+             * @default 0
+             */
+            length_repair_tokens: number | null;
             /** Parse Error */
             parse_error: number;
             /** Provider Error */
