@@ -50,7 +50,7 @@
 
 - **성공한 원고의 재분석(v1.8.77).** 첫 job은 accept와 공유하는 `analyze:{snapshot_id}`다. 이미 `succeeded`이면 집필 화면이 확인을 묻고, 예를 누른 새 의도만 `reanalyze:{snapshot_id}:{UUID}` job을 만든다. 실패 job은 기존 같은 job retry다. 후보 거절은 job 상태를 바꾸지 않는다. [`05-writing-accept-decisions.md`](docs/plans/05-writing-accept-decisions.md) 참조.
 
-정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.9.20**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
+정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.9.21**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
 
 - **스토리라인 회수 예정** — 이미 승인된 떡밥에 고정 회차 번호를 저장한다. 회차 재정렬과 기억 버전 변경 뒤에도 예정 번호가 이어지며, 실제 회수는 원고 근거로 계산한다. [편집 계약](docs/plans/storyline-timeline-decisions.md#승인된-편집-범위)
 
@@ -277,7 +277,7 @@
 
 ## Next Tasks
 
-- **먼저 볼 작업은 집필 검사 근거 부족 판정.** `retrieve_more_missing_canon`부터 재현한다. 필요한 기존 설정이 빠진 경우와 승인 기억에 맞는 새 행동을 함께 검증한다. 정상 승급 오탐을 다음으로 확인하고, 모델 출력 오류(502)는 판정과 별도로 집계한다. `continuity + block`의 서버 처리는 재발 증거가 생기면 오너가 결정한다. [대조군](services/application/app/writing/gate_quality.py) · [API 검증 절차](docs/daily_logs/2026-12-08/work_log.md#인계) · [v4 재실행 결과](docs/daily_logs/2026-12-08/work_log.md#전체-테스트와-집필-검사-골든셋-재실행)
+- **집필 검사 근거 부족·정상 승급·repair 관측성 보강 완료(SoT v1.9.20~v1.9.21).** 남은 집필 검사 관찰 항목은 모델 출력 비JSON(502, 1/39) 빈도와 `continuity + block` 재발 여부(현재 0/15 — 재발 증거가 생기면 오너 결정). 다음 착수 후보는 아래 실연재 코퍼스 후속 관찰, 운영 배포 반영(오너), 또는 미수리 표의 항목들이다. [v5 적용 결과](docs/plans/05-writing-gate-decisions.md#v5-보강-결과-2026-12-08) · [작업 로그](docs/daily_logs/2026-12-08/work_log.md#집필-검사-v5-및-draft_excerpt-기억-보강-sot-v1921)
 
 > **★ 다음 작업자에게 — "남은 일"은 이 절에만 있지 않다(2026-09-07 실수 기록).** 오너가 *"남은 거 뭐지?"* 라고 물었을 때 이 번호 목록만 세어 답했다가 **랜딩 페이지 기획을 통째로 빠뜨렸다.** 이 파일은 남은 일을 **세 곳**에 나눠 싣는다 — ① 이 번호 목록(착수 순서) ② 위 "열린 것"의 **⚠️ 오너 결정 표**(막힌 것 — 병목은 여기 산다) ③ 같은 절의 **🔧 미수리 표**(아는 결함). 셀 때는 `grep -n '^## ' HANDOFF.md` 로 **절부터 뽑고**, 답할 때 **집계 범위를 함께 말한다.**
 >

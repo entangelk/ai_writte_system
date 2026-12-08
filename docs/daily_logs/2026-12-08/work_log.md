@@ -118,3 +118,24 @@
 | 과대 제한 | [kpi.py](../../../services/application/app/observability/kpi.py#L272)의 `parent.finish_reason == "length"`를 `parent.finish_reason in ("length", "stop", None)`으로 완화 | `test_stop_then_repair_success_is_excluded_from_length_metrics`(5개 경로) 및 `test_unknown_parent_finish_reason_is_never_counted_as_length`(총 6건) 실패 |
 
 - **추가 관측(집필 검사 서비스 벤치마크)**: 앞서 기동한 `scripts/benchmark_writing_gate.py --repeats 3`이 `writing_gate_v4`에서 **21/21(100%)** 통과했다(`retrieve_more_missing_canon` 3/3 포함). 서비스 수준 픽스처에는 `"발신인 정보: 현재 ContextPackage에 없음."` 제약이 직접 들어 있어 API 골든셋(실제 `ContextSearchService` 경유, 0/3)과 차이가 난다 — 집필 검사 후속 작업 시 이 차이가 출발점이다.
+
+## 집필 검사 v5 및 draft_excerpt 기억 보강 (SoT v1.9.21)
+
+- **원인 분석**:
+  1. `WritingGateService.evaluate_metered`가 `add_character_evidence(package, candidate.text, self._memory)`로 `candidate.text`만 스캔해, `retrieve_more_missing_canon`처럼 인물명(`민아`)이 `draft_excerpt`에만 나오는 이어쓰기에서 해당 인물의 승인 기억이 누락됐다.
+  2. `writing_gate_v4` 프롬프트가 양립하는 새 세부사항(`pass`)과 미검증 기정사실 폭로(`retrieve_more`)의 경계, 이후 시점 승급의 무오탐 통과, `candidate.text` 원문 인용 규칙을 충분히 날카롭게 구분하지 못했다.
+- **구현 (`fbb4f742`)**:
+  - [gate.py](../../../services/application/app/writing/gate.py): `candidate.text`를 우선 순위로 유지하되 `request.draft_excerpt`에 등장하는 인물도 남은 토큰 예산 안에서 `add_character_evidence`로 이어서 싣도록 보강했다.
+  - [gate_prompt.py](../../../services/application/app/writing/gate_prompt.py): `writing_gate_v5`로 버전을 올리고 미검증 기정사실 `retrieve_more`, 이후 시점 설명된 상태 변화 `pass`, `candidate.text` 원문 발췌(`draft_excerpt`·따옴표·말줄임표 금지) 규칙을 명시했다.
+  - [test_writing_gate.py](../../../tests/test_writing_gate.py): `writing_gate_v5` 계약 핀과 `GateDraftExcerptCharacterCoverageTest`(양방향) 추가.
+- **실 API 골든셋 검증 (13건 × 3회 = 39회, 로그인 API 경유, 무힌트 `retrieve_more`)**:
+  - 기대 판정·근거 일치 **38/39** (HTTP 200 응답 38/38 · 100%, HTTP 502 1건 = `flashback_violation` r1 비JSON 출력).
+  - 정상 원고 통과 **15/15**(정상 승급 3/3 포함), 실제 연속성 위반 `revise` **14/15**(과차단 `block` **0/15**), 금지·POV 차단 **6/6**, 근거 부족 `retrieve_more` **3/3**.
+- **회귀·변이 검증**:
+  - `test_typecheck.py` 및 집필 회귀(`test_writing_gate.py`·`test_writing_gate_quality.py`·`test_writing_revise.py`·`test_writing.py`) **193 passed (149 subtests)**.
+  - 체크포인트 `fbb4f742` 기준 양방향 변이 검증 후 원복 및 작업 트리 clean 확인:
+
+| 방향 | 변이 | 실패한 테스트 |
+|---|---|---|
+| 과소 제한 | [gate.py](../../../services/application/app/writing/gate.py#L83)에서 `request.draft_excerpt`를 제거하고 `lookup_text = candidate.text`로 되돌림 | `GateDraftExcerptCharacterCoverageTest::test_includes_character_memory_named_only_in_draft_excerpt` 실패 |
+| 과대 제한 | [gate.py](../../../services/application/app/writing/gate.py#L83)에서 `request.draft_excerpt`를 `candidate.text` 앞에 배치 | `GateDraftExcerptCharacterCoverageTest::test_candidate_character_keeps_priority_over_draft_excerpt_only_character` 실패 |
