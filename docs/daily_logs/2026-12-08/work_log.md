@@ -146,3 +146,10 @@
 - **의존성 보안 패치**: `cd frontend && npm audit fix`(비파괴 패치)로 운영 의존성(`--omit=dev`)의 `react-router` high 취약점을 **0건**으로 해소하고, 전체 취약점을 14건→3건(개발 전용 테스트 러너 `vitest`/`@vitest/mocker`/`tinypool`의 `vitest@5` 메이저 업그레이드 대상만 잔여)으로 축소했다.
 - **관측 대시보드 UI 연결**: [ObservabilityDashboard.tsx](../../../frontend/src/observability/ObservabilityDashboard.tsx) 호출부 상세 표에 `잘림 뒤 복구` 열(`length_repair_recoveries / length_repair_attempts (비율)`, 0건 시 `—`)과 안내 문구를 추가하고 [ObservabilityDashboard.test.tsx](../../../frontend/src/observability/ObservabilityDashboard.test.tsx) 단위 테스트 1건을 추가했다.
 - **검증**: `cd frontend && npx tsc --noEmit && npm run build` 통과, `npx vitest run --maxWorkers=4` **46 files / 568 passed (EXIT=0)**.
+
+## 다음 작업 기록 — 로그인 화면 및 작업장 스타일 개선
+
+- **오너 방향(2026-12-08)**:
+  - 다음 우선 작업으로 **로그인 화면 리디자인**을 진행한다. 현재 화면이 지나치게 딱딱하다는 피드백이며, 세련된 레이아웃과 부드러운 모션·전환 효과(진입·포커스·전환 등)를 더하고 **대표 이미지(비주얼/일러스트/사진) 도입 여부**도 함께 검토한다.
+  - 로그인 화면과 이어지는 **작업장(집필 공간) 전반의 스타일** 역시 "AI가 만든 느낌"을 덜어내는 방향으로 후속 개선한다.
+  - 이번 턴은 방향 기록까지만 진행하며, 실제 스타일·자산 변경은 다음 작업에서 시안·선택지 확인 후 착수한다. (기존 CSS 토큰·대비·`LegalFooter`·`Landing.test.tsx` 버튼 이름 제약은 유지 대상.)
