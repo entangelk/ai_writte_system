@@ -311,6 +311,36 @@ describe("ObservabilityDashboard", () => {
     expect(await screen.findByRole("table")).toHaveTextContent("—");
   });
 
+  it("shows length-repair recovery rate when attempts exist and dash when zero", async () => {
+    mockFetch({
+      status: 200,
+      body: kpiBody({
+        sites: [
+          site({
+            call_site: "analysis_extractor",
+            length_repair_attempts: 2,
+            length_repair_recoveries: 1,
+            length_repair_recovery_rate: 0.5,
+            length_repair_tokens: 400,
+            length_repair_latency_ms: 1200,
+          }),
+          site({
+            call_site: "writing_gate",
+            length_repair_attempts: 0,
+            length_repair_recoveries: 0,
+            length_repair_recovery_rate: null,
+          }),
+        ],
+      }),
+    });
+    renderDashboard();
+
+    const table = await screen.findByRole("table");
+    expect(table).toHaveTextContent("잘림 뒤 복구");
+    expect(table).toHaveTextContent("1 / 2 (50.0%)");
+    expect(table).toHaveTextContent("—");
+  });
+
   it("surfaces an API failure instead of rendering an empty dashboard", async () => {
     mockFetch({ status: 404, body: { detail: "project not found" } });
     renderDashboard();

@@ -178,7 +178,7 @@
 
 ## 열린 것 — 부채 · 결정 대기
 
-- frontend 빌드의 npm audit 보고 13건(중간 3·높음 8·치명적 2)은 개별 영향 분석이 필요하다. 근거: [2026-11-19 work log](docs/daily_logs/2026-11-19/work_log.md).
+- frontend `npm audit --omit=dev`(운영 의존성)는 **0건**(2026-12-08 `npm audit fix`로 `react-router` 등 11건 해소). 개발 전용 `vitest`/`@vitest/mocker`/`tinypool` 3건(중간 1·치명적 2)은 `vitest@5` 메이저 업그레이드가 필요해 보류 중이다. 근거: [2026-12-08 work log](docs/daily_logs/2026-12-08/work_log.md#프런트엔드-npm-audit-조치-및-관측-대시보드-연결).
 
 - **정본 기억 수동 수정 잔여**: `PUT /memory/{id}` 는 보관 프로젝트를 409 로 막지만 sibling 승격 경로(`POST /analysis/candidates/{id}/promote`, `routers/analysis.py:302`)에는 보관 가드가 없다 — 일관성을 원하면 그 경로에 같은 가드를 여는 소결정이 필요하다. 되돌리기·폐기·수동 신규 생성·근거 인용문 본문 표시는 [`canonical-memory-manual-edit-decisions.md`](docs/plans/canonical-memory-manual-edit-decisions.md) "승인 전 보류"가 정본이다.
 - **그룹 승인 진행 표시**: 경과 시간은 실제 처리 진행률이 아니다. 서버 진행 계약 없이 완료 건수를 추정하지 말 것. 개별 confirm 후 과거 패스의 failed 표시와 현재 후보 상태를 구분하는 후속 UX는 남아 있다. 근거는 [`2026-10-05 work_log.md`](docs/daily_logs/2026-10-05/work_log.md).

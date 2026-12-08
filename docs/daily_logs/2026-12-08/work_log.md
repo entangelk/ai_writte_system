@@ -139,3 +139,10 @@
 |---|---|---|
 | 과소 제한 | [gate.py](../../../services/application/app/writing/gate.py#L83)에서 `request.draft_excerpt`를 제거하고 `lookup_text = candidate.text`로 되돌림 | `GateDraftExcerptCharacterCoverageTest::test_includes_character_memory_named_only_in_draft_excerpt` 실패 |
 | 과대 제한 | [gate.py](../../../services/application/app/writing/gate.py#L83)에서 `request.draft_excerpt`를 `candidate.text` 앞에 배치 | `GateDraftExcerptCharacterCoverageTest::test_candidate_character_keeps_priority_over_draft_excerpt_only_character` 실패 |
+
+## 프런트엔드 npm audit 조치 및 관측 대시보드 연결
+
+- **연결 상태 확인**: 스토리라인(`v1.9.17~18`)은 이미 [ProjectSettingsPage.tsx](../../../frontend/src/projects/ProjectSettingsPage.tsx)(`스토리라인` 탭)와 [StorylinePage.tsx](../../../frontend/src/projects/StorylinePage.tsx)에 연결돼 있음을 확인했다.
+- **의존성 보안 패치**: `cd frontend && npm audit fix`(비파괴 패치)로 운영 의존성(`--omit=dev`)의 `react-router` high 취약점을 **0건**으로 해소하고, 전체 취약점을 14건→3건(개발 전용 테스트 러너 `vitest`/`@vitest/mocker`/`tinypool`의 `vitest@5` 메이저 업그레이드 대상만 잔여)으로 축소했다.
+- **관측 대시보드 UI 연결**: [ObservabilityDashboard.tsx](../../../frontend/src/observability/ObservabilityDashboard.tsx) 호출부 상세 표에 `잘림 뒤 복구` 열(`length_repair_recoveries / length_repair_attempts (비율)`, 0건 시 `—`)과 안내 문구를 추가하고 [ObservabilityDashboard.test.tsx](../../../frontend/src/observability/ObservabilityDashboard.test.tsx) 단위 테스트 1건을 추가했다.
+- **검증**: `cd frontend && npx tsc --noEmit && npm run build` 통과, `npx vitest run --maxWorkers=4` **46 files / 568 passed (EXIT=0)**.

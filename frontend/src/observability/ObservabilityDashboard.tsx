@@ -287,10 +287,15 @@ export function ObservabilityDashboard() {
                     <th scope="col">워크플로</th>
                     <th scope="col">여러 번 호출된 워크플로</th>
                     <th scope="col">여유 경고</th>
+                    <th scope="col">잘림 뒤 복구</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {kpi.sites.map((site) => (
+                  {kpi.sites.map((site) => {
+                    const lrAttempts = site.length_repair_attempts ?? 0;
+                    const lrRecoveries = site.length_repair_recoveries ?? 0;
+                    const lrRate = site.length_repair_recovery_rate;
+                    return (
                     <tr key={site.call_site}>
                       <th scope="row">{siteLabel(site.call_site)}</th>
                       <td>{site.calls}</td>
@@ -307,8 +312,16 @@ export function ObservabilityDashboard() {
                           ? "—"
                           : `${site.thin_headroom_calls} / ${site.headroom_considered}`}
                       </td>
+                      <td>
+                        {lrAttempts === 0
+                          ? "—"
+                          : `${lrRecoveries} / ${lrAttempts}${
+                              lrRate != null ? ` (${rate(lrRate)})` : ""
+                            }`}
+                      </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
               <p className="kpi-note">
@@ -316,6 +329,11 @@ export function ObservabilityDashboard() {
                 호출 수 / 창 크기를 알 수 있었던 호출 수입니다. 창을 넘긴 요청은 서버가
                 모델을 부르기 전에 거부하므로, 이 숫자는 <strong>아직 통과하지만 다음이
                 위험한</strong> 호출부를 가리킵니다. “—”는 창 크기를 모르는 상태입니다.
+              </p>
+              <p className="kpi-note">
+                “잘림 뒤 복구”는 최초 응답이 출력 상한(<code>length</code>)으로 잘린 뒤
+                복구 호출(repair)을 실행한 건 중 성공한 비율입니다. “—”는 잘림 뒤 복구가
+                발생하지 않은 상태입니다.
               </p>
               <p className="kpi-note">
                 “여러 번 호출된 워크플로”는 재시도 횟수가 아닙니다. 분석 추출·비교
