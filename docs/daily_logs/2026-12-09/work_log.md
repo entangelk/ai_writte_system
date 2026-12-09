@@ -61,3 +61,20 @@
 | M5 | `ARGON2_TIME_COST = 3` → `1` | [password.py](../../../services/application/app/auth/password.py#L20) | `Argon2PasswordHasherTest::test_hash_is_not_plaintext_and_is_argon2id` |
 | M6 | `needs_rehash`가 항상 `False` 반환 | [password.py](../../../services/application/app/auth/password.py#L62) | `Argon2PasswordHasherTest::test_needs_rehash_two_directional` |
 | M7 | `authenticate()`의 `and not user.must_change_password` 제거 | [users.py](../../../services/application/app/auth/users.py#L620) | `AuthenticateAutoRehashTest::test_authenticate_rehashes_weaker_active_user_without_breaking_forced_change` |
+
+## 미수리 표 즉시 수선 묶음 (`4d46b5e3`)
+
+- **구현**:
+  - [analysis.py](../../../services/application/app/routers/analysis.py): `POST /projects/{project_id}/analysis/candidates/{candidate_id}/promote`에 `PUT /memory/{id}`와 동일한 보관 프로젝트 `409` 가드(`if project.archived: raise HTTPException(status_code=409, detail="project is archived")`)를 추가하고 OpenAPI 응답 선언을 `_ERRORS_404_409`로 갱신했다.
+  - [schema.d.ts](../../../frontend/src/api/schema.d.ts) · [test_application_api.py](../../../tests/test_application_api.py): OpenAPI 타입을 재생성하고 에러 계약 핀에 `"409"`를 반영했다.
+  - [test_memory_api.py](../../../tests/test_memory_api.py): 보관 프로젝트 승격 409 거부 + 활성 프로젝트 승격 200 허용 양방향 회귀 테스트(`test_promote_archived_project_returns_409_and_active_succeeds_two_directional`)를 추가했다.
+  - [App.test.tsx](../../../frontend/src/App.test.tsx): 미수리 표에 등재돼 있던 `keeps the scene-notes screen behind the session gate` 플레이크의 fetch 호출 시퀀스 단정을 `await waitFor(...)`로 감쌌다.
+- **검증**:
+  - 백엔드 집중 회귀(`test_memory_api.py`, `test_memory_manual_edit.py`, `test_application_api.py -k "promote or archived or error_contract"`): **27 passed**.
+  - 프런트엔드(`npm run gen:api && npx tsc --noEmit && npm run build && npx vitest run src/App.test.tsx`): 빌드 통과, `App.test.tsx` **34 passed**.
+  - 체크포인트 `4d46b5e3` 기준 2종 양방향 뮤테이션 검증(원복 후 `git diff --stat` clean):
+
+| ID | 변이 | 위치 | 실패한 테스트 |
+|---|---|---|---|
+| M8 | `if project.archived:` → `if False:` | [analysis.py](../../../services/application/app/routers/analysis.py#L310) | `ManualPromotionApiTest::test_promote_archived_project_returns_409_and_active_succeeds_two_directional` |
+| M9 | `if project.archived:` → `if True:` | [analysis.py](../../../services/application/app/routers/analysis.py#L310) | `ManualPromotionApiTest::test_promote_archived_project_returns_409_and_active_succeeds_two_directional` |
