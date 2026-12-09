@@ -50,7 +50,7 @@
 
 - **성공한 원고의 재분석(v1.8.77).** 첫 job은 accept와 공유하는 `analyze:{snapshot_id}`다. 이미 `succeeded`이면 집필 화면이 확인을 묻고, 예를 누른 새 의도만 `reanalyze:{snapshot_id}:{UUID}` job을 만든다. 실패 job은 기존 같은 job retry다. 후보 거절은 job 상태를 바꾸지 않는다. [`05-writing-accept-decisions.md`](docs/plans/05-writing-accept-decisions.md) 참조.
 
-정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.9.21**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
+정본은 [`docs/system-contract-sot.md`](docs/system-contract-sot.md) **v1.10.0**(Approved). **미확정 항목은 추측 구현하지 않는다.** 아래는 코드를 만지기 전에 알아야 하는 요약이다.
 
 - **스토리라인 회수 예정** — 이미 승인된 떡밥에 고정 회차 번호를 저장한다. 회차 재정렬과 기억 버전 변경 뒤에도 예정 번호가 이어지며, 실제 회수는 원고 근거로 계산한다. [편집 계약](docs/plans/storyline-timeline-decisions.md#승인된-편집-범위)
 

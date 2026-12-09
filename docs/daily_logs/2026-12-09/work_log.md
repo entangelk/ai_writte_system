@@ -107,4 +107,11 @@
 - **오너 결정** — 최신 저장본과 본문이 같으면 기존 버전을 선택한다. 성공한 분석 결과가 있으면 즉시 확정하고, 분석이 필요한 경우 본문을 먼저 보존한 뒤 성공 시 확정한다. 분석 실패 시 확정은 보류한다.
 - **변경** — Core SOT가 확정 대상을 저장하고 분석 워커가 성공 시 일치하는 대상을 확정한다. 이미 진행 중인 분석은 재사용한다. 편집기는 확정 대기, 성공, 재시도 상태를 구분한다.
 - **보존** — 확정 후 저장하거나 중간 버전에서 다시 편집해도 새 버전을 추가한다. 일반 저장은 대기 중인 확정 요청의 대상을 바꾸지 않는다. 요청·응답 구조와 분석 차감 조건은 유지한다.
+- **검증** — 프런트 전체 568개 및 빌드 통과. OpenAPI를 재생성한 결과 TypeScript 계약 파일은 동일했다. 테스트 MongoDB를 포함한 백엔드 관련 묶음은 342개와 하위 검사 1,380개가 통과했고, 계약 버전을 대조하는 검사 1개가 잡은 README의 표기를 정본과 일치시켰다. 백엔드 전수는 300초 제한에 도달했다.
 - **후속** — 배포 때 API, 분석 워커, 프런트를 함께 갱신한다.
+
+| 적용한 변이 | 위치 | 실패한 테스트 |
+|---|---|---|
+| 동일 본문 비교를 `False`로 바꿔 항상 새 버전을 저장 | [Core SOT](../../../services/application/app/core_sot/service.py#L1324) | `test_finalizing_identical_text_reuses_latest_version_and_successful_job` |
+| 동일 본문 비교를 `True`로 바꿔 변경 본문도 이전 버전을 재사용 | [Core SOT](../../../services/application/app/core_sot/service.py#L1324) | `test_changed_body_gets_new_analysis_even_when_latest_save_is_already_analyzed` |
+| 분석이 끝나기 전에 확정 기록을 호출 | [최종 저장 API](../../../services/application/app/routers/drafts.py#L777) | `test_s1_s2_finalize_saves_now_and_analyses_in_the_worker` |
