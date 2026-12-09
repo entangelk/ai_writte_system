@@ -1,0 +1,46 @@
+# 2026-12-09 작업 로그
+
+## Goals
+
+- 현재 애플리케이션 및 배포 환경의 암호체계를 전수 확인한다.
+- 양자내성 암호(PQC) 전환 범위를 오너와 확정한 뒤 적용 및 회귀 검증을 마친다.
+
+## Completed work
+
+- **암호체계 전수 점검**:
+  - 애플리케이션 코드 내 비대칭 암호(RSA·ECDSA·Ed25519·ECDH) 사용은 0건이며, 인증은 서버측 세션 + HttpOnly 쿠키(D2=A), 비밀번호는 `Argon2id`(`argon2-cffi`)로 구성돼 있음을 확인했다.
+  - 배포 호스트 실측 결과, 전송 구간(TLS)은 인바운드(Cloudflare 엣지 + `cloudflared` QUIC 터널 1순위 `X25519MLKEM768`)와 아웃바운드(컨테이너 `OpenSSL 3.5.x`, 외부 API 실제 핸드셰이크 `TLSv1.3` / `X25519MLKEM768` / `TLS_AES_256_GCM_SHA384`) 모두 이미 PQC 하이브리드 키 교환이 활성화돼 있음을 확인했다.
+- **세션 토큰 엔트로피·해시 강도 상향 (체크포인트 `b22d71dc`)**:
+  - [sessions.py](../../../services/application/app/auth/sessions.py): 기본 세션 토큰 길이를 `32 bytes`(256-bit)에서 `DEFAULT_SESSION_TOKEN_BYTES = 64`(512-bit, base64url 86자)로 확장하고, 서버 저장 해시 `hash_token()`을 `SHA-256`에서 `SHA3-512`(128 hex chars, Grover 기준 256-bit 양자 안전 마진)로 전환했다.
+  - 기존 7일 TTL(`DEFAULT_SESSION_TTL = timedelta(days=7)`) 세션이 배포 직후 끊기지 않도록 `hash_token_legacy_sha256()`를 두고 `resolve()`와 `revoke()`에서 `SHA3-512` 미스 시 레거시 `SHA-256` 폴백 조회·삭제를 수행하도록 했다. 신규 세션 생성(`create_session`)은 항상 `SHA3-512`만 기록한다.
+  - [test_auth_sessions.py](../../../tests/test_auth_sessions.py): 토큰 엔트로피 하한(86자), `SHA3-512` 해시 강도 가드(`SessionTokenHashStrengthTest`), 7일 레거시 `SHA-256` 세션 롤오버 양방향 가드(`LegacySha256SessionRolloverTest`)를 추가했다.
+
+## Issues found
+
+- 별도 결함 없음. 저장소 `frontend/nginx.conf`와 배포 앞단 `global-nginx`는 모두 HTTP(`listen 80`) 전용이고 실제 TLS 종단이 앞단 터널(`cloudflared`)에 있음을 실측으로 확인해 불필요한 nginx TLS 중복 구성을 피했다.
+
+## Decisions
+
+- **오너 결정(2026-12-09)**:
+  - **전송 구간 PQC(①)**: 인바운드·아웃바운드 전 구간이 이미 `X25519MLKEM768`로 동작 중임을 실측 확인해 현행 구성을 유지한다(`cloudflared` strict `--post-quantum` 폴백 금지는 가용성 트레이드오프로 미강제).
+  - **저장 데이터 At-Rest 봉투 암호화(②) 및 감사 로그 ML-DSA 서명(④)**: 1인 운영 단계에서 마스터키 분실 시 원고 영구 유실 리스크와 ES·Chroma 평문 색인 구조를 고려해 보류한다.
+  - **세션 토큰·해시 강도 상향(③)**: `512-bit` 토큰 + `SHA3-512` 해시로 상향하되, 기존 `SHA-256` 세션은 7일 만료 전까지 무중단 호환(`resolve`/`revoke` 폴백)을 유지한다. `core_sot`의 `content_hash`(SHA-256)는 비비밀 무결성 지문이며 기존 DB 호환 계약이므로 변경하지 않는다.
+
+## Verification
+
+- 인증·정책 계약 전체 집중 회귀(`tests/test_auth*.py`, `tests/test_service_policy_contract.py`): **320 passed / 1438 subtests passed** (0 skipped).
+- 포커스 + 타입 검사(`test_auth_sessions.py`, `test_auth_sessions_mongo.py`, `test_auth_api.py`, `test_typecheck.py`): **186 passed / 1362 subtests passed**.
+- 문서·저장소 위생 가드(`test_docs_indexes.py`, `test_repo_hygiene.py`): 통과 확인.
+- 체크포인트 `b22d71dc` 기준 4종 뮤테이션 검증(모두 원복 후 `git status --short` clean 확인):
+
+| ID | 변이 | 위치 | 실패한 테스트 |
+|---|---|---|---|
+| M1 | `DEFAULT_SESSION_TOKEN_BYTES = 64` → `32` | [sessions.py](../../../services/application/app/auth/sessions.py#L22) | `DefaultTokenEntropyTest::test_default_tokens_are_unique_and_full_length` |
+| M2 | `hash_token`의 `sha3_512` → `sha256` | [sessions.py](../../../services/application/app/auth/sessions.py#L29) | `SessionTokenHashStrengthTest::test_hash_token_uses_sha3_512_not_sha256`, `LegacySha256SessionRolloverTest::test_create_session_writes_only_sha3_512_never_legacy_sha256` |
+| M3 | `resolve()`의 레거시 `SHA-256` 폴백 제거 | [sessions.py](../../../services/application/app/auth/sessions.py#L92-L93) | `LegacySha256SessionRolloverTest::test_resolve_accepts_live_legacy_sha256_and_rejects_expired_two_directional` |
+| M4 | `revoke()`의 레거시 `SHA-256` 삭제 제거 | [sessions.py](../../../services/application/app/auth/sessions.py#L103) | `LegacySha256SessionRolloverTest::test_revoke_deletes_legacy_sha256_session_without_touching_others` |
+
+## Next steps
+
+- 배포 반영 시 `application`·`admin` 이미지 재빌드 후 재기동(기존 `SHA-256` 세션은 7일 만료 전까지 자동 호환되며, 7일 경과 후 `hash_token_legacy_sha256` 폴백은 원하면 제거 가능).
+- `test-mongo` 기동 환경에서 전체 백엔드 전수(`python3 -m pytest -q`)를 실행할 때 본 슬라이스의 신규 테스트(+4 passed) 반영분을 함께 계측한다.
