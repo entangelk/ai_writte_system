@@ -614,6 +614,18 @@ class UserService:
             return None
         if not self._hasher.verify(user.password_hash, password):
             return None
+        needs_rehash = getattr(self._hasher, "needs_rehash", None)
+        if (
+            user.status == USER_STATUS_ACTIVE
+            and not user.must_change_password
+            and callable(needs_rehash)
+            and needs_rehash(user.password_hash)
+        ):
+            updated = self._repo.set_password(
+                user.id, password_hash=self._hasher.hash(password)
+            )
+            if updated is not None:
+                return updated
         return user
 
     def change_password(self, *, user_id: str, new_password: str) -> User | None:
