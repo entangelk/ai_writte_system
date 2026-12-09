@@ -1,12 +1,15 @@
 """SessionService with the in-memory repository and injected clock/token."""
 
+import hashlib
 import os
 import unittest
 import unittest.mock
 from datetime import UTC, datetime, timedelta
 
+from services.application.app.auth.models import Session
 from services.application.app.auth.sessions import (
     InMemorySessionRepository, SessionService, hash_token,
+    hash_token_legacy_sha256,
 )
 
 _T0 = datetime(2026, 7, 27, 12, 0, tzinfo=UTC)
@@ -97,9 +100,78 @@ class DefaultTokenEntropyTest(unittest.TestCase):
         tokens = [service.create_session(user_id="u")[0] for _ in range(50)]
         self.assertEqual(len(set(tokens)), 50)
         for token in tokens:
-            # secrets.token_urlsafe(32) = 32 random bytes -> 43 base64url chars.
-            # Shortening the default (or swapping in a counter) fails here.
-            self.assertGreaterEqual(len(token), 43)
+            # secrets.token_urlsafe(64) = 64 random bytes (512-bit) -> 86 base64url chars.
+            # Shortening the default back to 32 bytes (43 chars) or swapping in a counter fails here.
+            self.assertGreaterEqual(len(token), 86)
+
+
+class SessionTokenHashStrengthTest(unittest.TestCase):
+    """Locks SHA3-512 session hashing (256-bit quantum preimage/collision margin).
+
+    under-strict: reverting hash_token to SHA-256 fails digest length & value checks.
+    over-strict: hashing must stay deterministic on UTF-8 inputs.
+    """
+
+    def test_hash_token_uses_sha3_512_not_sha256(self) -> None:
+        digest = hash_token("tok-1")
+        self.assertEqual(digest, hashlib.sha3_512(b"tok-1").hexdigest())
+        self.assertEqual(len(digest), 128)
+        self.assertNotEqual(digest, hash_token_legacy_sha256("tok-1"))
+
+
+class LegacySha256SessionRolloverTest(unittest.TestCase):
+    """Graceful 7-day rollover for sessions stored under legacy SHA-256 before upgrade.
+
+    under-strict: dropping legacy fallback breaks live SHA-256 sessions on resolve/revoke.
+    over-strict: legacy sessions must still expire at expires_at, newly created
+    sessions must write only SHA3-512, and revoking a legacy token must not touch
+    unrelated sessions.
+    """
+
+    def test_create_session_writes_only_sha3_512_never_legacy_sha256(self) -> None:
+        repo = InMemorySessionRepository()
+        raw, _ = _service(repo).create_session(user_id="user:1")
+        self.assertIsNotNone(repo.get(hash_token(raw)))
+        self.assertIsNone(repo.get(hash_token_legacy_sha256(raw)))
+
+    def test_resolve_accepts_live_legacy_sha256_and_rejects_expired_two_directional(
+        self,
+    ) -> None:
+        repo = InMemorySessionRepository()
+        clock = _Clock(_T0)
+        service = SessionService(repo, ttl=timedelta(days=7), clock=clock)
+        repo.insert(Session(
+            token_hash=hash_token_legacy_sha256("legacy-tok"),
+            user_id="user:legacy",
+            created_at=_T0,
+            expires_at=_T0 + timedelta(days=7),
+        ))
+        # under-strict: live legacy session resolves during the 7-day rollover window.
+        resolved = service.resolve("legacy-tok")
+        self.assertIsNotNone(resolved)
+        self.assertEqual(resolved.user_id, "user:legacy")
+        # over-strict: once past expires_at, legacy fallback must also reject.
+        clock.now = _T0 + timedelta(days=7, seconds=1)
+        self.assertIsNone(service.resolve("legacy-tok"))
+
+    def test_revoke_deletes_legacy_sha256_session_without_touching_others(self) -> None:
+        repo = InMemorySessionRepository()
+        clock = _Clock(_T0)
+        service = SessionService(repo, ttl=timedelta(days=7), clock=clock)
+        repo.insert(Session(
+            token_hash=hash_token_legacy_sha256("legacy-tok"),
+            user_id="user:legacy",
+            created_at=_T0,
+            expires_at=_T0 + timedelta(days=7),
+        ))
+        other_raw, _ = service.create_session(user_id="user:new")
+
+        service.revoke("legacy-tok")
+        # under-strict: legacy session is gone from store and no longer resolves.
+        self.assertIsNone(repo.get(hash_token_legacy_sha256("legacy-tok")))
+        self.assertIsNone(service.resolve("legacy-tok"))
+        # over-strict: unrelated SHA3-512 session survives.
+        self.assertIsNotNone(service.resolve(other_raw))
 
 
 class SessionTtlEnvGuardTest(unittest.TestCase):
