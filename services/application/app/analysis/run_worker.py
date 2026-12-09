@@ -58,12 +58,14 @@ class AnalysisRunJobRunner:
         runner,
         llm_call_audit,
         charge: Callable[[AnalysisRunRequest], None] | None,
+        finalize_draft: Callable[[str, str], None] | None = None,
         claim_timeout_seconds: float = DEFAULT_CLAIM_TIMEOUT_SECONDS,
     ) -> None:
         self._analysis = analysis
         self._runner = runner
         self._audit = llm_call_audit
         self._charge = charge
+        self._finalize_draft = finalize_draft
         self._claim_timeout = claim_timeout_seconds
 
     async def run_next(self) -> dict[str, Any] | None:
@@ -99,6 +101,12 @@ class AnalysisRunJobRunner:
                     detail = "analysis runner is not configured"
                 else:
                     succeeded_here = await self._run(run, tally)
+            if (
+                self._finalize_draft
+                and job.idempotency_key == f"analyze:{job.snapshot_id}"
+                and (succeeded_here or job.status is AnalysisJobStatus.SUCCEEDED)
+            ):
+                self._finalize_draft(run.project_id, job.snapshot_id)
         except (AnalysisNotFound, NotFound) as exc:
             error, detail = "not_found", str(exc)
         except _STORAGE_ERRORS as exc:

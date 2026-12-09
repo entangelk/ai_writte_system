@@ -140,8 +140,8 @@ def test_s1_s2_finalize_saves_now_and_analyses_in_the_worker() -> None:
     snapshot_id = body["snapshot"]["id"]
     job_id = body["analysis_job"]["id"]
     draft = client.get(f"/projects/{pid}/drafts/{did}").json()
-    assert draft["finalized_snapshot_id"] == snapshot_id
-    assert draft["finalized_at"] is not None
+    assert draft["finalized_snapshot_id"] is None
+    assert draft["finalized_at"] is None
     assert draft["analysis_status"] == "pending"
     assert draft["analysis_snapshot_id"] == snapshot_id
     queued = client.get(f"/projects/{pid}/analysis/jobs/{job_id}/run").json()
@@ -151,6 +151,7 @@ def test_s1_s2_finalize_saves_now_and_analyses_in_the_worker() -> None:
     assert runner.calls == [job_id]
     draft = client.get(f"/projects/{pid}/drafts/{did}").json()
     assert draft["analysis_status"] == "succeeded"
+    assert draft["finalized_snapshot_id"] == snapshot_id
     state = client.get(f"/projects/{pid}/analysis/jobs/{job_id}/run").json()
     assert state["status"] == "done"
     assert state["job"]["status"] == "succeeded"
@@ -165,6 +166,89 @@ def test_s1_s2_finalize_saves_now_and_analyses_in_the_worker() -> None:
     assert again.json()["snapshot"]["id"] == snapshot_id
     _drain(client)
     assert runner.calls == [job_id]
+
+
+def test_finalizing_identical_text_reuses_latest_version_and_successful_job() -> None:
+    """Reanalyzing unchanged text or reusing the wrong snapshot both fail."""
+    runner = _SucceedingRunner()
+    client, pid, did, analysis = _make_client(runner)
+    for index, text in enumerate(("기존 본문", "바꾼 본문")):
+        saved = client.post(
+            f"/projects/{pid}/drafts/{did}/versions",
+            json={"raw_text": text, "idempotency_key": f"save-{index}"},
+        ).json()
+        snapshot_id = saved["snapshot"]["id"]
+        job = analysis.create_job(
+            project_id=pid, snapshot_id=snapshot_id,
+            idempotency_key=f"analyze:{snapshot_id}",
+        ).job
+        analysis.mark_job_running(project_id=pid, job_id=job.id)
+        analysis.mark_job_succeeded(project_id=pid, job_id=job.id)
+    result = _finalize(client, pid, did, "바꾼 본문", "final-key").json()
+    assert result["draft_version"] == {
+        key: saved["draft_version"][key]
+        for key in ("id", "snapshot_id", "version_number")
+    }
+    assert result["analysis_job"]["id"] == job.id
+    assert analysis.get_run(project_id=pid, job_id=job.id) is None
+    assert client.get(f"/projects/{pid}/drafts/{did}").json()["finalized_snapshot_id"] == snapshot_id
+    _drain(client)
+    assert runner.calls == []
+
+
+def test_finalization_joins_existing_analysis_and_confirms_the_requested_version() -> None:
+    """Parallel analysis must coalesce, and newer ordinary saves keep their own state."""
+    runner = _SucceedingRunner()
+    client, pid, did, analysis = _make_client(runner)
+    path = f"/projects/{pid}/drafts/{did}"
+    first = client.post(f"{path}/versions", json={
+        "raw_text": "확정할 본문", "idempotency_key": "save-1",
+    }).json()
+    snapshot_id = first["snapshot"]["id"]
+    job = analysis.create_job(
+        project_id=pid, snapshot_id=snapshot_id,
+        idempotency_key=f"analyze:{snapshot_id}",
+    ).job
+    manual = analysis.request_run(project_id=pid, job_id=job.id, charge=None)
+    final = _finalize(client, pid, did, "확정할 본문", "final-key").json()
+    assert final["snapshot"]["id"] == snapshot_id
+    assert final["analysis_job"]["id"] == job.id
+    assert analysis.get_run(project_id=pid, job_id=job.id) == manual
+    assert client.get(path).json()["finalized_snapshot_id"] is None
+
+    newer = client.post(f"{path}/versions", json={
+        "raw_text": "추가 편집", "idempotency_key": "save-2",
+    }).json()
+    _drain(client)
+    assert runner.calls == [job.id]
+    draft = client.get(path).json()
+    assert draft["finalized_snapshot_id"] == snapshot_id
+    assert draft["analysis_status"] is None
+    versions = client.get(f"{path}/versions").json()["versions"]
+    assert {version["snapshot_id"] for version in versions} == {
+        snapshot_id, newer["snapshot"]["id"],
+    }
+
+
+def test_changed_body_gets_new_analysis_even_when_latest_save_is_already_analyzed() -> None:
+    runner = _SucceedingRunner()
+    client, pid, did, analysis = _make_client(runner)
+    saved = client.post(f"/projects/{pid}/drafts/{did}/versions", json={
+        "raw_text": "분석한 본문", "idempotency_key": "save-1",
+    }).json()
+    old_id = saved["snapshot"]["id"]
+    old_job = analysis.create_job(
+        project_id=pid, snapshot_id=old_id, idempotency_key=f"analyze:{old_id}",
+    ).job
+    analysis.mark_job_running(project_id=pid, job_id=old_job.id)
+    analysis.mark_job_succeeded(project_id=pid, job_id=old_job.id)
+    result = _finalize(client, pid, did, "분석한 본문에 새 문장.", "final-key").json()
+    assert result["snapshot"]["id"] != old_id
+    assert result["draft_version"]["version_number"] == 2
+    assert result["analysis_job"]["status"] == "pending"
+    _drain(client)
+    assert runner.calls == [result["analysis_job"]["id"]]
+    assert client.get(f"/projects/{pid}/drafts/{did}").json()["finalized_snapshot_id"] == result["snapshot"]["id"]
 
 
 def test_s3_to_s5_and_s8_to_s11_and_s13_boundaries_are_unchanged() -> None:
@@ -241,7 +325,16 @@ def test_s3_to_s5_and_s8_to_s11_and_s13_boundaries_are_unchanged() -> None:
 
 
 def test_s6_s12_runner_failure_is_analysis_state_and_retryable() -> None:
-    runner = _ExplodingRunner()
+    class FailsFirstRunner(_SucceedingRunner):
+        async def run_job(self, *, project_id, job_id):
+            job = self.analysis.get_job(project_id=project_id, job_id=job_id)
+            if job.retry_count == 0:
+                failure = _ExplodingRunner()
+                failure.analysis = self.analysis
+                return await failure.run_job(project_id=project_id, job_id=job_id)
+            return await super().run_job(project_id=project_id, job_id=job_id)
+
+    runner = FailsFirstRunner()
     client, pid, did, analysis = _make_client(runner)
     response = _finalize(client, pid, did, "결말이 무너진다.", "final-key-6")
     body = response.json()
@@ -257,7 +350,7 @@ def test_s6_s12_runner_failure_is_analysis_state_and_retryable() -> None:
     assert state["job"]["status"] == "failed"
     assert state["job"]["failure_reason"] == "provider_error"
     draft = client.get(f"/projects/{pid}/drafts/{did}").json()
-    assert draft["finalized_snapshot_id"] == body["snapshot"]["id"]
+    assert draft["finalized_snapshot_id"] is None
     assert draft["analysis_status"] == "failed"
 
     # S12 — 실패 잡은 수동 재시도 문으로 다시 pending 이 된다(쿨다운 경과 후).
@@ -270,6 +363,11 @@ def test_s6_s12_runner_failure_is_analysis_state_and_retryable() -> None:
     # 재시도 직후의 실행 조회는 "아직 접수 전"이다 — 끝난 옛 요청을 보이지 않는다.
     assert client.get(
         f"/projects/{pid}/analysis/jobs/{job_id}/run").json()["status"] is None
+    assert client.post(f"/projects/{pid}/analysis/jobs/{job_id}/run").status_code == 202
+    _drain(client)
+    draft = client.get(f"/projects/{pid}/drafts/{did}").json()
+    assert draft["finalized_snapshot_id"] == body["snapshot"]["id"]
+    assert runner.calls == [job_id]
 
 
 def test_s7_unconfigured_runner_keeps_the_save_and_names_the_runner() -> None:
@@ -283,7 +381,7 @@ def test_s7_unconfigured_runner_keeps_the_save_and_names_the_runner() -> None:
     assert analysis.get_run(
         project_id=pid, job_id=body["analysis_job"]["id"]) is None
     draft = client.get(f"/projects/{pid}/drafts/{did}").json()
-    assert draft["finalized_snapshot_id"] == body["snapshot"]["id"]
+    assert draft["finalized_snapshot_id"] is None
 
 
 def test_the_worker_charges_the_finalize_under_its_own_literal_and_key() -> None:

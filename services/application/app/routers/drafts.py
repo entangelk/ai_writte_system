@@ -17,10 +17,13 @@ from __future__ import annotations
 
 from fastapi import Depends, HTTPException, Query, Request
 
+from services.application.app.activity.log import ActivityLogService
+from services.application.app.analysis.models import AnalysisJobStatus
 from services.application.app.core_sot.service import (
     AlreadyFinalized,
     Archived,
     CoreSotError,
+    CoreSotService,
     DraftOrderIntegrityError,
     InvalidDraftOrder,
     NotFound,
@@ -66,6 +69,21 @@ from ..api.dependencies import (
     analysis_run_charge,
     require_authenticated_user,
 )
+
+
+def complete_draft_finalization(
+    core_sot: CoreSotService, activity: ActivityLogService, project_id: str, snapshot_id: str,
+) -> None:
+    completed = core_sot.complete_draft_finalization(
+        project_id=project_id, snapshot_id=snapshot_id,
+    )
+    if completed is not None:
+        version, actor_user_id = completed
+        activity.record(
+            project_id=project_id, actor_user_id=actor_user_id,
+            action="draft_finalized", target_type="draft_version",
+            target_id=version.id, after=str(version.version_number),
+        )
 
 
 def register_drafts(
@@ -745,9 +763,10 @@ def register_drafts(
         current=Depends(require_authenticated_user),
     ) -> dict[str, object]:
         try:
-            finalized = core_sot.finalize_draft(
+            finalized = core_sot.prepare_draft_finalization(
                 project_id=project_id, draft_id=draft_id,
                 raw_text=request.raw_text, idempotency_key=request.idempotency_key,
+                actor_user_id=current.id,
             )
         except NotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -756,39 +775,9 @@ def register_drafts(
         except CoreSotError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         saved = finalized.saved
-        # 활동 로그 D1=ⓑ(오너 2026-09-08, 브리프 `activity-log-replay-and-partial-
-        # decisions.md`): 같은 finalize key 재전송은 **아무것도 바꾸지 않은 재생**
-        # 이므로 행을 남기지 않는다. 그렇지 않으면 한 번 누른 최종 저장이 타임라인에
-        # "최종 저장 2번"으로 그려진다(N3).
-        # ★ 이 분기는 전수 가드가 못 본다 — `activity/actions.py` 대조는 배선의
-        # **존재**만 본다. 잠그는 것은 `test_activity_api.py` 의 행위 셀 둘이다.
-        if not finalized.idempotent_replay:
-            activity.record(
-                project_id=project_id, actor_user_id=current.id,
-                action="draft_finalized", target_type="draft_version",
-                target_id=saved.draft_version.id,
-                after=str(saved.draft_version.version_number),
-            )
         analysis_error = None
         job = None
         try:
-            # Analysis candidates must carry source anchors. The manual trigger
-            # prepares the same full-block catalog in the browser; finalization
-            # owns that preparation server-side so an interrupted browser cannot
-            # strand its promised analysis.
-            covered = {
-                (ref.start_offset, ref.end_offset)
-                for ref in core_sot.list_source_refs(
-                    project_id=project_id, snapshot_id=saved.snapshot.id
-                )
-            }
-            for block in saved.blocks:
-                span = (block.start_offset, block.end_offset)
-                if span[0] < span[1] and span not in covered:
-                    core_sot.create_source_ref(
-                        project_id=project_id, snapshot_id=saved.snapshot.id,
-                        start_offset=span[0], end_offset=span[1],
-                    )
             existing = analysis.get_job_request(
                 project_id=project_id, snapshot_id=saved.snapshot.id,
                 idempotency_key=f"analyze:{saved.snapshot.id}",
@@ -797,18 +786,35 @@ def register_drafts(
                 project_id=project_id, snapshot_id=saved.snapshot.id,
                 idempotency_key=f"analyze:{saved.snapshot.id}",
             ).job
-            if not finalized.idempotent_replay:
-                if runner is None:
-                    raise RuntimeError("analysis runner is not configured")
-                # 분석 실행 비동기 잡(2026-12-04 브리프 D5=A): 저장은 여기서 끝내고
-                # 분석은 **접수만** 한다 — 동기 분석이 프록시 100초를 넘겨, 이미
-                # 끝난 저장이 화면에 524 실패로 보였다. 실행·감사·과금은 분석
-                # 워커가 맡고(``draft_finalize`` 리터럴·키 그대로, D6=A), 편집기는
-                # 실행 조회 API 로 끝을 기다린다.
-                analysis.request_run(
-                    project_id=project_id, job_id=job.id,
-                    charge=analysis_run_charge(http_request),
-                )
+            if job.status is AnalysisJobStatus.SUCCEEDED:
+                complete_draft_finalization(core_sot, activity, project_id, saved.snapshot.id)
+                draft = core_sot.get_draft(project_id=project_id, draft_id=draft_id)
+                if draft.finalized_snapshot_id != saved.snapshot.id:
+                    analysis_error = "the selected version was not finalized"
+            elif finalized.draft.finalized_snapshot_id is None:
+                if job.status is AnalysisJobStatus.FAILED and not finalized.idempotent_replay:
+                    job = analysis.retry_failed_job(project_id=project_id, job_id=job.id)
+                if job.status is AnalysisJobStatus.PENDING:
+                    if runner is None:
+                        raise RuntimeError("analysis runner is not configured")
+                    # Prepare anchors before an independent worker can claim the job.
+                    covered = {
+                        (ref.start_offset, ref.end_offset)
+                        for ref in core_sot.list_source_refs(
+                            project_id=project_id, snapshot_id=saved.snapshot.id
+                        )
+                    }
+                    for block in saved.blocks:
+                        span = (block.start_offset, block.end_offset)
+                        if span[0] < span[1] and span not in covered:
+                            core_sot.create_source_ref(
+                                project_id=project_id, snapshot_id=saved.snapshot.id,
+                                start_offset=span[0], end_offset=span[1],
+                            )
+                    analysis.request_run(
+                        project_id=project_id, job_id=job.id,
+                        charge=analysis_run_charge(http_request),
+                    )
         except Exception as exc:
             analysis_error = str(exc)
             if job is not None:

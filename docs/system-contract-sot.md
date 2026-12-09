@@ -1,9 +1,9 @@
 # 시스템 정본 계약 SoT
 
 상태: `Approved`
-계약 버전: `v1.9.21`
+계약 버전: `v1.10.0`
 승인일: `2026-06-26`
-최근 갱신일: `2026-12-08`
+최근 갱신일: `2026-12-09`
 목적: 흩어진 계획 문서의 확정된 계약과 서비스 경계를 한 곳에서 추적한다.  
 적용 범위: 제품 경계, 서비스 책임, 데이터 정본, Gateway, AgentLoopRunner, Gate 합성, 검증 기록.
 
@@ -33,6 +33,7 @@
 
 | 버전 | 날짜 | 변경 | 근거 |
 |---|---|---|---|
+| v1.10.0 | 2026-12-09 | **장면은 분석 성공 후 최종 확정한다.** 동일 본문은 최신 저장본과 성공한 분석을 재사용한다. 새 분석이 필요하면 본문 저장을 먼저 마치고, 실패 시에는 확정을 보류한다. 확정 뒤 수정은 새 버전으로 저장한다. HTTP 응답 구조와 operation 수는 유지한다. | [최종 저장 계약](plans/final-save-analysis-decisions.md#확정-계약) |
 | v1.9.21 | 2026-12-08 | **집필 검사 근거 부족(`retrieve_more`)·정상 승급·직전 발췌 인물 기억 보강.** `WritingGateService`가 `candidate.text`를 우선하되 `draft_excerpt`에만 등장하는 인물도 남은 토큰 예산 안에서 `add_character_evidence`로 보강한다. `writing_gate_v5`는 ① 미검증 기정사실(발신인·정체·과거 관계 등)의 근거 누락 시 `retrieve_more`, ② 이후 시점의 설명된 상태 변화(승급 등)의 무오탐 `pass`, ③ `candidate.text` 원문 그대로의 `evidence` 발췌를 명시한다. API·판정 우선순위·1-turn 계약은 유지한다. | [적용 결과](plans/05-writing-gate-decisions.md#v5-보강-결과-2026-12-08) · [작업 로그](daily_logs/2026-12-08/work_log.md#집필-검사-v5-및-draft_excerpt-기억-보강-sot-v1921) |
 | v1.9.20 | 2026-12-08 | **repair 연쇄 관측성(옵션 A).** `StoredLlmCall`과 Mongo 감사 저장소에 nullable `finish_reason`·`repair_attempt`(0=최초, 1=첫 repair, None=비대상)·`repair_parent_call_id`를 추가했다. 5개 repair 파서(`analysis/extractor.py`·`analysis/compare_judge.py`·`analysis/identity_judge.py`·`context_search/planner.py`·`writing/retrieval.py`)는 최초 파싱 실패 시 최초 행을 `PARSE_ERROR`로 기록하고 repair 행을 부모 감사 ID로 연결한다. 공유 `_fold`와 프로젝트/전역 KPI 응답에 `length_repair_attempts`·`length_repair_recoveries`·`length_repair_recovery_rate`·`length_repair_tokens`·`length_repair_latency_ms` 후행 선택 필드를 추가했다. `length` repair 건너뜀 정책 변경은 하지 않는다. | [결정 브리프](plans/observability-repair-chain-decisions.md) · [작업 로그](daily_logs/2026-12-08/work_log.md#repair-관측성-슬라이스-sot-v1920) |
 | v1.9.19 | 2026-12-08 | **글 검사에서 시점과 관점을 대조한다.** `writing_gate_v4`는 원고에 설명된 상태 변화, 회상 시점, 인물의 진술과 서술이 확정한 사실을 구별한다. 같은 시점의 수정 가능한 충돌은 `revise`, 명시적 금지와 POV 위반에는 `block`을 사용한다. 판정 구조와 후속 처리 계약은 기존과 같다. | [비교 결과](plans/05-writing-gate-decisions.md#적용-결과-2026-12-08) · [작업 로그](daily_logs/2026-12-08/work_log.md#집필-검사-프롬프트-보강-sot-v1919) |
@@ -782,7 +783,7 @@ Loop decision이 `completed`여도 domain Gate가 reject할 수 있다. 반대�
 - **현재 글 수정·보정(v1.9.0에서 예산 계약 개정)**: `POST …/writing/generate` 의 `task_type=revise_text` 는 사용자가 쓴 원문(`target_text` — 편집기 선택 구간, 없으면 장면 전체)을 자유 지시대로 고친 **대체 글**(`output_type=replacement`)을 낸다. `target_start`(원문의 저장본 내 시작 위치)·`current_position` 필수, `intent=append_current` 만. 공통 생성 상한은 기본 15,000토큰이며 생성 API는 백그라운드 잡을 접수해 202를 반환한다. 문맥은 이어쓰기와 같은 needs(현재 장면·직전 장면·승인된 작품 기억)이고 자기 보고·Gate 는 돌지 않는다. 비동기 job 과 scratch 항목은 `target_text`·`target_start` 를 보존해 결과 패드가 나중에 적용할 구간을 안다. 화면의 "본문에 적용"은 편집기의 그 구간을 **미저장**으로 바꾼다 — `target_start` 위치에 원문이 그대로 있으면 거기, 아니면 본문에서 원문을 유일하게 찾을 때만 바꾸고, 못 찾거나 여러 곳이면 적용하지 않는다. 정본(version)은 사용자의 저장으로만 바뀐다.
 
 - **장면 메모 저장(v1.8.13)**: `PUT /projects/{pid}/drafts/{did}/note` 는 소유자만 쓰고 grant 는 403 이다(읽기 dependency 를 그대로 쓰되 GET/HEAD 만 grant 에 열려 있다). 요청 본문은 `{body}` 하나이며 상한 초과는 **422**(요청 모델 검증, handler 앞), archived project/chapter/scene 은 **409**, 없는 프로젝트·장면은 404 다. 성공하면 `scene_note_saved` 한 행이 활동 로그에 남는다 — 같은 값을 다시 저장해도 남기되, 직전 저장과 본문이 같고 5초 안이면 저장 버튼 연타로 보아 **활동 행만** 생략한다(저장 자체는 언제나 일어난다). `idempotency_key` 는 없다.
-- **Scene 최종 저장·분석(v1.8.14)**: `POST /projects/{pid}/drafts/{did}/finalize`는 최초 호출에서만 final marker와 원고 snapshot을 확정하고 동기 분석을 시작한다. 이후 수정은 일반 저장·수동 분석으로 하며 marker는 지워지지 않는다. 분석 장애는 저장 실패가 아니다(**D5=A**): 200 payload의 `analysis_error`와 job 상태가 `분석 필요`를 알리고 502는 이 endpoint에 없다.
+- **Scene 최종 저장·분석(v1.10.0)**: `POST /projects/{pid}/drafts/{did}/finalize`는 같은 본문의 최신 버전을 재사용하거나 변경 본문을 새 버전으로 저장한다. 성공한 분석이 있으면 즉시 확정하고, 분석이 필요하면 워커 성공 시 확정한다. 분석 실패 시 본문을 보존하고 확정을 보류한다. 이후 일반 저장은 새 버전을 만든다. [최종 저장 계약](plans/final-save-analysis-decisions.md#확정-계약).
 - **장면 메모 읽기(v1.8.12)**: `GET /projects/{pid}/notes?query=` 는 장 position→장면 position 순의 메모 목록이며 query 를 서버에서 적용한다(제목·본문 부분 일치). 행은 본문 전문이 아니라 미리보기(200자, query 가 잡히면 매치 중심)와 `truncated` 를 싣고, 보관된 장면·장도 두 축의 archived 플래그와 함께 남는다. `GET /projects/{pid}/drafts/{did}/note` 는 전문을 주며 메모가 없으면 `body=null`(404 아님)이다. 페이지네이션은 없다. 쓰기 route 와 활동 기록은 후속 slice 다.
 
 - **장면 메모 화면(v1.8.36·v1.8.38)**: 정문은 `/projects/:id/notes` 이고 편집기 드로어의 **메모 탭**이 같은 검색·같은 목록 컴포넌트를 쓴다(행이 하는 일만 다르다). 검색은 서버가 하고 화면은 거르지 않는다. 목록은 미리보기만 읽고 전문은 단건 GET 이 준다. 드로어의 **편집 대상은 현재 Scene 하나**이며 다른 장면 메모는 읽기 전용이다. 저장은 명시적이고 요청 중에만 잠긴다(변경 없음으로는 잠그지 않는다 — 같은 값 재저장이 활동 행을 남긴다는 결정이 도달 가능해야 한다). 12000자 상한은 경고+저장 차단이며 잘라내기가 아니다. grant 읽기 전용은 PUT 403 뒤에 드러난다(소유자 여부는 payload 에 없다). **행은 자기 수정 시각을 싣고, `truncated` 인 행만 "더 보기"를 낸다**(v1.8.38) — 펼침은 단건 GET 이고, 실패해도 미리보기가 남으며, 목록이 새로 오면 접힌다. 펼침은 두 화면에 똑같이 있고 드로어에서 편집 대상을 옮기지 않는다. **늦게 도착한 펼침 응답은 버린다**(v1.8.39) — 기다리는 대상이 바뀐 뒤 온 성공은 남의 행에 실리고, 늦은 실패는 열려 있던 행을 접는다.

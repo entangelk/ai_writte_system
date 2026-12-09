@@ -41,14 +41,11 @@ type SaveIntent = {
 
 const DEFINITIVE_SAVE_FAILURES = new Set([400, 404, 409, 422]);
 
-// 최종 저장 뒤 분석은 서버에서 따로 돈다(2026-12-04 브리프 D5=A) — 저장 완료와
-// 분석 완료가 두 단계로 나뉜다. 진행 중 문장을 상수로 둬서, 분석이 끝났을 때 이
-// 문장일 때만 결과 문장으로 바꾼다(다른 알림을 덮지 않는다).
 const FINALIZE_ANALYSIS_RUNNING =
-  "최종 저장이 완료되었습니다. 분석은 서버에서 진행 중입니다.";
+  "본문을 저장했습니다. 분석이 끝나면 최종 확정됩니다.";
 const FINALIZE_ANALYSIS_DONE = "최종 저장과 분석이 완료되었습니다";
 const FINALIZE_ANALYSIS_MANUAL =
-  "최종 저장은 완료되었습니다. 분석이 완료되지 않아 수동 분석이 필요합니다.";
+  "본문은 저장되었습니다. 최종 확정하려면 분석을 다시 시도해 주세요.";
 
 /** 저장 기록에서 접지 않고 바로 내놓는 최신 version 수 (오너 2026-08-27). */
 const RECENT_VERSION_COUNT = 5;
@@ -437,6 +434,7 @@ export function DraftEditor() {
       !dirty ||
       readOnly ||
       creatingNextSceneRef.current ||
+      finalizingRef.current ||
       savingRef.current ||
       overLimit
     ) {
@@ -515,23 +513,19 @@ export function DraftEditor() {
       setSelectedVersionId(savedVersion.id);
       setSelectedContentHash(result.snapshot.content_hash);
       setVersionNumber(savedVersion.version_number);
+      const analysisJobStatus = result.analysis_error === null ? result.analysis_job?.status : "failed";
+      const confirmed = analysisJobStatus === "succeeded";
       setDraft((current) => current === null ? current : {
         ...current,
-        finalized_snapshot_id: result.snapshot.id,
+        finalized_snapshot_id: confirmed ? result.snapshot.id : current.finalized_snapshot_id,
         analysis_snapshot_id: result.analysis_job?.snapshot_id ?? null,
-        analysis_status: result.analysis_job?.status ?? "failed",
+        analysis_status: analysisJobStatus ?? "failed",
         analysis_job_id: result.analysis_job?.id ?? null,
       });
-      // D5=A: 저장은 끝났고 분석은 접수만 됐다. 진행 중이면 분석 패널이 위에서 넘긴
-      // 잡 id 로 이어서 기다리고, 끝나면 onStatusChange 가 알림을 바꾼다.
-      const analysisJobStatus = result.analysis_job?.status;
-      if (analysisJobStatus === "succeeded") {
+      if (confirmed) {
         setAnalysisStatus("complete");
         setNotice(FINALIZE_ANALYSIS_DONE);
-      } else if (
-        result.analysis_error === null &&
-        (analysisJobStatus === "pending" || analysisJobStatus === "running")
-      ) {
+      } else if (analysisJobStatus === "pending" || analysisJobStatus === "running") {
         setAnalysisStatus("running");
         setNotice(FINALIZE_ANALYSIS_RUNNING);
       } else {
@@ -741,7 +735,9 @@ export function DraftEditor() {
   async function refreshAnalysisStatus() {
     if (projectId === undefined || draftId === undefined) return;
     try {
-      setDraft(await getDraft(projectId, draftId));
+      const refreshed = await getDraft(projectId, draftId);
+      setDraft(refreshed);
+      return refreshed;
     } catch (err) {
       setError(describeApiError(err));
     }
@@ -872,7 +868,7 @@ export function DraftEditor() {
                 <button
                   type="button"
                   className="final-save-button"
-                  disabled={isFinalized || finalizing || saving || selecting || creatingNextScene || overLimit}
+                  disabled={isFinalized || finalizing || saving || selecting || creatingNextScene || overLimit || notice === FINALIZE_ANALYSIS_RUNNING}
                   title={isFinalized ? "최종 저장은 Scene당 한 번만 할 수 있습니다." : undefined}
                   onClick={() => void finalize()}
                 >
@@ -882,7 +878,7 @@ export function DraftEditor() {
               {!readOnly && (
                 <button
                   type="submit"
-                  disabled={!dirty || saving || selecting || creatingNextScene || overLimit}
+                  disabled={!dirty || saving || finalizing || selecting || creatingNextScene || overLimit}
                 >
                   {saving ? "저장 중…" : "저장"}
                 </button>
@@ -1084,12 +1080,13 @@ export function DraftEditor() {
                       onStatusChange={(status) => {
                         setAnalysisStatus(status);
                         if (status === "complete" || status === "failed") {
-                          void refreshAnalysisStatus();
-                          setNotice((current) => current !== FINALIZE_ANALYSIS_RUNNING
-                            ? current
-                            : status === "complete"
-                              ? FINALIZE_ANALYSIS_DONE
-                              : FINALIZE_ANALYSIS_MANUAL);
+                          void refreshAnalysisStatus().then((refreshed) => {
+                            setNotice((current) => current !== FINALIZE_ANALYSIS_RUNNING
+                              ? current
+                              : status === "complete" && refreshed?.finalized_snapshot_id === latestSnapshotId
+                                ? FINALIZE_ANALYSIS_DONE
+                                : FINALIZE_ANALYSIS_MANUAL);
+                          });
                         }
                       }}
                       onBeforeNavigateAway={allowNavigationAway}

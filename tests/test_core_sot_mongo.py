@@ -153,6 +153,35 @@ class _MongoContractMixin:
         draft = self.service.create_draft(project_id=project.id, title="Episode 1")
         return project, draft
 
+    def test_finalization_intent_survives_metadata_updates_and_rejects_stale_completion(self):
+        """An outdated worker cannot confirm, and a new worker can commit the correct intent."""
+        project, draft = self._project_and_draft()
+        first = self.service.prepare_draft_finalization(
+            project_id=project.id, draft_id=draft.id, raw_text="First",
+            idempotency_key="first", actor_user_id="author",
+        )
+        second = self.service.prepare_draft_finalization(
+            project_id=project.id, draft_id=draft.id, raw_text="Second",
+            idempotency_key="second", actor_user_id="author",
+        )
+        self.service.rename_draft(project_id=project.id, draft_id=draft.id, title="Renamed")
+        worker = CoreSotService(MongoCoreSotRepository(
+            self._client, db_name=self._db_name, use_transactions=self.use_transactions,
+        ))
+        args = {"project_id": project.id}
+        self.assertIsNone(worker.complete_draft_finalization(
+            **args, snapshot_id=first.saved.snapshot.id,
+        ))
+        self.assertEqual(worker.complete_draft_finalization(
+            **args, snapshot_id=second.saved.snapshot.id,
+        ), (second.saved.draft_version, "author"))
+        self.assertIsNone(worker.complete_draft_finalization(
+            **args, snapshot_id=second.saved.snapshot.id,
+        ))
+        read = self.service.get_draft(**args, draft_id=draft.id)
+        self.assertEqual(read.title, "Renamed")
+        self.assertEqual(read.finalized_snapshot_id, second.saved.snapshot.id)
+
     def test_source_refs_with_drafts_include_historical_refs_and_exclude_foreign_refs(self):
         project, draft = self._project_and_draft()
         other_project, other_draft = self._project_and_draft()

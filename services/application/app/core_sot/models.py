@@ -75,6 +75,13 @@ class PutProjectBriefResult:
 
 
 @dataclass(frozen=True, slots=True)
+class PendingDraftFinalization:
+    version_id: str
+    request_key: str
+    actor_user_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class Draft:
     id: str
     project_id: str
@@ -94,6 +101,7 @@ class Draft:
     finalized_at: datetime | None = None
     # Internal replay key, deliberately absent from public payloads.
     finalized_idempotency_key: str | None = None
+    pending_finalization: PendingDraftFinalization | None = None
 
 
 @dataclass(frozen=True, slots=True)

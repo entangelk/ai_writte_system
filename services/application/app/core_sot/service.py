@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from threading import Lock
 from typing import Callable
 
 from services.application.app.core_sot.models import (
@@ -19,6 +20,7 @@ from services.application.app.core_sot.models import (
     DraftVersion,
     DraftVersionDetail,
     DraftVersionExport,
+    PendingDraftFinalization,
     Project,
     ProjectBriefVersion,
     ProjectExport,
@@ -141,6 +143,7 @@ class InMemoryCoreSotRepository:
         self._project_brief_ids_by_project: dict[str, list[str]] = {}
         self._project_brief_request_index: dict[tuple[str, str], str] = {}
         self.drafts: dict[str, Draft] = {}
+        self._draft_lock = Lock()
         self.versions: dict[str, DraftVersion] = {}
         self.snapshots: dict[str, SourceSnapshot] = {}
         self.blocks_by_snapshot: dict[str, tuple[SourceBlock, ...]] = {}
@@ -496,7 +499,21 @@ class InMemoryCoreSotRepository:
             raise
 
     def put_draft(self, draft: Draft) -> None:
-        self.drafts[draft.id] = draft
+        with self._draft_lock:
+            current = self.drafts.get(draft.id)
+            self.drafts[draft.id] = draft if current is None else replace(
+                draft, pending_finalization=current.pending_finalization,
+                finalized_snapshot_id=current.finalized_snapshot_id,
+                finalized_idempotency_key=current.finalized_idempotency_key,
+                finalized_at=current.finalized_at,
+            )
+
+    def update_draft_finalization(self, previous: Draft, updated: Draft) -> bool:
+        with self._draft_lock:
+            if self.drafts.get(previous.id) != previous:
+                return False
+            self.drafts[updated.id] = updated
+            return True
 
     def list_drafts(self, project_id: str) -> tuple[Draft, ...]:
         drafts = tuple(
@@ -1277,39 +1294,74 @@ class CoreSotService:
             idempotent_replay=False,
         )
 
-    def finalize_draft(
+    def prepare_draft_finalization(
         self, *, project_id: str, draft_id: str, raw_text: str,
-        idempotency_key: str,
+        idempotency_key: str, actor_user_id: str,
     ) -> FinalizeDraftResult:
-        """Save one immutable final snapshot; later edits stay ordinary saves."""
-        self._require_active_project_and_draft(project_id, draft_id)
-        draft = self._require_draft(project_id, draft_id)
-        if draft.finalized_snapshot_id is not None:
-            if draft.finalized_idempotency_key != idempotency_key:
-                raise AlreadyFinalized("draft has already been finalized")
-            version = next(
-                (item for item in self._repo.list_versions(draft_id)
-                 if item.snapshot_id == draft.finalized_snapshot_id),
-                None,
+        """Persist the selected version and intent before submitting analysis."""
+        while True:
+            self._require_active_project_and_draft(project_id, draft_id)
+            draft = self._require_draft(project_id, draft_id)
+            versions = self._repo.list_versions(draft_id)
+            if draft.finalized_snapshot_id is not None:
+                if draft.finalized_idempotency_key != idempotency_key:
+                    raise AlreadyFinalized("draft has already been finalized")
+                version = next(item for item in versions
+                               if item.snapshot_id == draft.finalized_snapshot_id)
+                saved = self._save_result(version.id, idempotent_replay=True)
+                return FinalizeDraftResult(saved, draft, True)
+            pending = draft.pending_finalization
+            if pending is not None and pending.request_key == idempotency_key:
+                saved = self._save_result(pending.version_id, idempotent_replay=True)
+                return FinalizeDraftResult(saved, draft, True)
+
+            saved_id = self._repo.find_save_request(project_id, draft_id, f"final:{idempotency_key}")
+            saved = None
+            if saved_id is not None:
+                saved = self._save_result(saved_id, idempotent_replay=True)
+            elif versions:
+                latest = self._save_result(versions[-1].id, idempotent_replay=False)
+                if latest.snapshot.raw_text == raw_text:
+                    saved = latest
+            if saved is None:
+                saved = self.save_draft(
+                    project_id=project_id, draft_id=draft_id, raw_text=raw_text,
+                    idempotency_key=f"final:{idempotency_key}",
+                )
+            updated = replace(draft, pending_finalization=PendingDraftFinalization(
+                version_id=saved.draft_version.id, request_key=idempotency_key,
+                actor_user_id=actor_user_id,
+            ))
+            if self._repo.update_draft_finalization(draft, updated):
+                return FinalizeDraftResult(saved, updated, False)
+
+    def complete_draft_finalization(
+        self, *, project_id: str, snapshot_id: str,
+    ) -> tuple[DraftVersion, str] | None:
+        """Confirm exactly the requested snapshot after its analysis succeeds."""
+        snapshot = self._repo.get_snapshot(snapshot_id)
+        if snapshot is None or snapshot.project_id != project_id:
+            return None
+        while True:
+            try:
+                self._require_active_project_and_draft(project_id, snapshot.draft_id)
+                draft = self._require_draft(project_id, snapshot.draft_id)
+            except (Archived, NotFound):
+                return None
+            if draft.archived or draft.finalized_snapshot_id is not None:
+                return None
+            pending = draft.pending_finalization
+            if pending is None or pending.version_id != snapshot.version_id:
+                return None
+            version = self._repo.get_version(pending.version_id)
+            if version is None:
+                return None
+            updated = replace(
+                draft, pending_finalization=None, finalized_snapshot_id=snapshot.id,
+                finalized_at=self._clock(), finalized_idempotency_key=pending.request_key,
             )
-            assert version is not None
-            return FinalizeDraftResult(
-                saved=self._save_result(version.id, idempotent_replay=True),
-                draft=draft,
-                idempotent_replay=True,
-            )
-        saved = self.save_draft(
-            project_id=project_id, draft_id=draft_id, raw_text=raw_text,
-            idempotency_key=f"final:{idempotency_key}",
-        )
-        finalized = replace(
-            draft, finalized_snapshot_id=saved.snapshot.id,
-            finalized_at=datetime.now(UTC), finalized_idempotency_key=idempotency_key,
-        )
-        self._repo.put_draft(finalized)
-        return FinalizeDraftResult(
-            saved=saved, draft=finalized, idempotent_replay=False,
-        )
+            if self._repo.update_draft_finalization(draft, updated):
+                return version, pending.actor_user_id
 
     def get_writing_accept_receipt(
         self, *, project_id: str, idempotency_key: str

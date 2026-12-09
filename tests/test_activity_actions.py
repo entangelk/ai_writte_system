@@ -32,6 +32,7 @@ from services.application.app.activity.actions import (
     LOGGED_OPERATIONS,
 )
 from services.application.app.main import create_app
+from services.application.app.routers.drafts import complete_draft_finalization
 
 _MUTATING_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
@@ -71,6 +72,9 @@ class ActivityActionClassificationTest(unittest.TestCase):
         cls.routes = _mutating_routes(create_app())
         for operation, worker in _RECORDED_BY_WORKER.items():
             cls.routes[operation] += worker.read_text(encoding="utf-8")
+        finalize = ("/projects/{project_id}/drafts/{draft_id}/finalize", "post")
+        if "complete_draft_finalization(" in cls.routes[finalize]:
+            cls.routes[finalize] += inspect.getsource(complete_draft_finalization)
 
     def test_every_mutating_operation_is_classified(self) -> None:
         """새 mutating route 는 `logged` 또는 `excluded(사유)` 로 등재돼야 한다."""

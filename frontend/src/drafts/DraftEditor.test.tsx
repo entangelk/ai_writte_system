@@ -1850,8 +1850,6 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
           version_number: version.version_number,
           snapshot_id: version.snapshot_id,
         },
-        // 서버는 새 version 의 snapshot 을 그대로 marker 로 세운다 — 이 동일성이
-        // 곧 "최종 저장됨"(marker == 최신 snapshot) 배지의 근거다.
         snapshot: { id: version.snapshot_id, content_hash: `hash-${version.version_number}` },
         analysis_job: analysisStatus === null ? null : {
           id: "aj1",
@@ -2099,9 +2097,9 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
     await userEvent.click(screen.getByRole("button", { name: "최종 저장·분석" }));
 
     expect(
-      await screen.findByText("최종 저장이 완료되었습니다. 분석은 서버에서 진행 중입니다."),
+      await screen.findByText("본문을 저장했습니다. 분석이 끝나면 최종 확정됩니다."),
     ).toBeInTheDocument();
-    expectOnly(status, FINALITY_LABELS, "최종 저장됨");
+    expectOnly(status, FINALITY_LABELS, "초안");
     expectOnly(status, ANALYSIS_LABELS, "분석 진행 중");
     expect(screen.queryByText("최종 저장과 분석이 완료되었습니다")).not.toBeInTheDocument();
 
@@ -2122,7 +2120,7 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
     expectOnly(status, FINALITY_LABELS, "최종 저장됨");
     expectOnly(status, ANALYSIS_LABELS, "분석 완료");
     expect(
-      screen.queryByText("최종 저장이 완료되었습니다. 분석은 서버에서 진행 중입니다."),
+      screen.queryByText("본문을 저장했습니다. 분석이 끝나면 최종 확정됩니다."),
     ).not.toBeInTheDocument();
   });
 
@@ -2188,7 +2186,7 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
     // D5=A: 분석을 만들지 못해도 봉투는 200 + analysis_error 다(502 아님).
     ["분석 job 을 만들지 못한 경우(200 + analysis_error)", null, "analysis runner unavailable"],
   ] as Array<[string, string | null, string | null]>)(
-    "최종 저장 부분 성공(%s): 저장은 최종 저장됨이고 분석만 수동으로 미룬다",
+    "최종 저장 부분 성공(%s): 본문을 저장하고 확정을 보류한다",
     async (_name, analysisStatus, analysisError) => {
       mockFetch(
         { body: project },
@@ -2205,14 +2203,14 @@ describe("최종 저장 표시 축 (확정 계약 제3조·D3=B — 4차 재검�
 
       expect(
         await screen.findByText(
-          "최종 저장은 완료되었습니다. 분석이 완료되지 않아 수동 분석이 필요합니다.",
+          "본문은 저장되었습니다. 최종 확정하려면 분석을 다시 시도해 주세요.",
         ),
       ).toBeInTheDocument();
       // over-strict 방향: 부분 성공을 성공 문구로 뭉개면 문다.
       expect(
         screen.queryByText("최종 저장과 분석이 완료되었습니다"),
       ).not.toBeInTheDocument();
-      expectOnly(status, FINALITY_LABELS, "최종 저장됨");
+      expectOnly(status, FINALITY_LABELS, "초안");
       expectOnly(status, ANALYSIS_LABELS, "분석 필요");
     },
   );

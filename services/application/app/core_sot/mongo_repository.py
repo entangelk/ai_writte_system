@@ -24,6 +24,7 @@ authoritative idempotency boundary.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime
 
 from bson import ObjectId
@@ -35,6 +36,7 @@ from services.application.app.core_sot.models import (
     Chapter,
     Draft,
     DraftVersion,
+    PendingDraftFinalization,
     Project,
     ProjectBriefVersion,
     SceneDraft,
@@ -53,6 +55,10 @@ from services.application.app.core_sot.repository import (
 )
 
 DEFAULT_DB_NAME = "ai_writing_system"
+_FINALIZATION_FIELDS = (
+    "pending_finalization", "finalized_snapshot_id", "finalized_at",
+    "finalized_idempotency_key",
+)
 
 
 class MongoRepositorySetupError(RuntimeError):
@@ -476,7 +482,23 @@ class MongoCoreSotRepository:
                 raise DraftSetChanged("draft set changed during hierarchy migration")
 
     def put_draft(self, draft: Draft) -> None:
-        self._drafts.replace_one({"_id": draft.id}, _draft_doc(draft), upsert=True)
+        doc = _draft_doc(draft)
+        doc.pop("_id")
+        initial = {field: doc.pop(field) for field in _FINALIZATION_FIELDS}
+        self._drafts.update_one(
+            {"_id": draft.id}, {"$set": doc, "$setOnInsert": initial}, upsert=True,
+        )
+
+    def update_draft_finalization(self, previous: Draft, updated: Draft) -> bool:
+        before = _draft_doc(previous)
+        after = _draft_doc(updated)
+        result = self._drafts.update_one(
+            {"_id": previous.id, "project_id": previous.project_id,
+             "archived": previous.archived,
+             **{field: before[field] for field in _FINALIZATION_FIELDS}},
+            {"$set": {field: after[field] for field in _FINALIZATION_FIELDS}},
+        )
+        return result.matched_count == 1
 
     def list_drafts(self, project_id: str) -> tuple[Draft, ...]:
         cursor = self._drafts.find({"project_id": project_id}).sort("_id", ASCENDING)
@@ -997,10 +1019,14 @@ def _draft_doc(draft: Draft) -> dict:
         "finalized_snapshot_id": draft.finalized_snapshot_id,
         "finalized_at": draft.finalized_at,
         "finalized_idempotency_key": draft.finalized_idempotency_key,
+        "pending_finalization": (
+            asdict(draft.pending_finalization) if draft.pending_finalization else None
+        ),
     }
 
 
 def _to_draft(doc: dict) -> Draft:
+    pending = doc.get("pending_finalization")
     return Draft(
         id=doc["_id"],
         project_id=doc["project_id"],
@@ -1019,6 +1045,7 @@ def _to_draft(doc: dict) -> Draft:
             if doc.get("finalized_at") is not None else None
         ),
         finalized_idempotency_key=doc.get("finalized_idempotency_key"),
+        pending_finalization=PendingDraftFinalization(**pending) if pending else None,
     )
 
 

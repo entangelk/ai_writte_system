@@ -1869,7 +1869,7 @@ from .routers.admin import register_admin
 from .routers.analysis import register_analysis
 from .routers.auth import register_auth
 from .routers.context_search import register_context_search
-from .routers.drafts import register_drafts
+from .routers.drafts import complete_draft_finalization, register_drafts
 from .routers.health import register_health
 from .routers.memory import register_memory
 from .routers.storyline import register_storyline
@@ -2276,6 +2276,9 @@ def create_app(
         charge=AnalysisRunCharger(
             enforcement=app.state.quota, users=users,
         ).charge,
+        finalize_draft=lambda project_id, snapshot_id: complete_draft_finalization(
+            core_sot, activity, project_id, snapshot_id,
+        ),
         claim_timeout_seconds=_env_float(
             "ANALYSIS_RUN_CLAIM_TIMEOUT_SECONDS",
             DEFAULT_ANALYSIS_RUN_CLAIM_TIMEOUT_SECONDS,

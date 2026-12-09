@@ -130,12 +130,15 @@ payload 상태로 분리하는 편이 이 endpoint의 사용자가 다음 행동
 
 ## 확정 계약
 
+2026-12-09 오너 결정으로 동일 본문의 기존 버전 및 성공한 분석을 재사용하고, 분석 성공 시 최종 확정한다.
+
 - Scene별로 `finalized_snapshot_id`, `finalized_at`을 한 번만 기록한다. final marker를 덮거나 삭제하는 public 경로는 제공하지 않는다.
-- `POST /projects/{project_id}/drafts/{draft_id}/finalize`가 최신 본문을 새 version으로 저장하고 final marker 및 `analyze:{snapshot_id}` 분석 job을 만든다. 같은 final 요청의 재시도는 동일 결과로 수렴해야 한다.
-- 일반 저장은 marker가 없으면 `초안`, marker가 최신 snapshot과 같으면 `최종 저장됨`, marker보다 최신 version이 있으면 `최종 저장 후 수정됨`으로 상태를 계산한다.
-- final marker 뒤의 일반 저장은 허용하되 분석을 자동으로 만들지 않는다. 사용자는 기존 수동 분석으로 최신 snapshot을 분석한다.
-- 분석 최신성은 시간 비교가 아니라 **snapshot 동일성**으로 계산한다. 최신 snapshot에 `analyze:{snapshot_id}` job이 `succeeded`이면 `분석 완료`, `pending`/`running`이면 `분석 진행 중`, job이 없거나 `failed`이면 `분석 필요`다. 과거 성공 job의 snapshot이 최신 저장본과 다르면, 성공 기록이 있어도 최신 저장본은 `분석 필요`다.
-- final 저장 요청은 archive·소유권·본문 4000자 상한을 일반 저장과 같은 순서로 적용한다. 저장 성공 뒤에만 활동 행을 남긴다.
+- `POST /projects/{project_id}/drafts/{draft_id}/finalize`는 요청 본문이 최신 저장본과 완전히 같으면 그 버전을 선택한다. 저장본이 없거나 본문이 다르면 새 버전을 저장한다.
+- 선택된 스냅샷의 기본 분석 `analyze:{snapshot_id}`가 성공 상태면 기존 결과로 즉시 확정한다. 진행 중이면 기존 작업을 기다리고, 분석이 필요하면 비동기 워커에 접수한다. 워커는 성공한 분석과 현재 확정 요청의 버전이 일치할 때 `finalized_snapshot_id`, `finalized_at`과 확정 활동을 기록한다. 분석 실패 시 본문을 보존하고 확정을 보류한다. 명시 재시도에는 기존 분석 잡의 쿨다운이 적용된다.
+- 같은 키 재전송은 동일 버전을 사용한다. 나중에 새 확정 요청을 보내면 대기 중인 확정 대상을 바꿀 수 있다. 일반 저장은 대기 대상이나 이미 확정한 버전을 바꾸지 않는다.
+- 최신 버전이 확정본과 같으면 `최종 저장됨`, 확정본보다 새 버전이 있으면 `최종 저장 후 수정됨`을 표시한다. 중간 버전이나 확정본을 열어 편집한 경우에도 일반 저장은 새 버전을 추가하고 분석을 자동 접수하지 않는다.
+- 분석 상태는 최신 스냅샷의 기본 잡으로 계산한다. 성공은 `분석 완료`, 대기·실행은 `분석 진행 중`, 잡 없음 또는 실패는 `분석 필요`다.
+- 소유권·보관 상태·본문 상한은 기존 저장 경계를 따른다.
 - Scene 목록·편집기·작업실 화면은 상태를 보여 줄 수 있도록 final marker·최신 version·최신 snapshot analysis job 관계를 읽는다. 색은 보조 수단이며 상태 텍스트가 정본이다.
 
 ## Follow-up considerations

@@ -25,6 +25,7 @@ from services.application.app.activity.log import (
     ActivityLogService,
     InMemoryActivityLogRepository,
 )
+from services.application.app.analysis.service import AnalysisService, InMemoryAnalysisRepository
 from services.application.app.auth.sessions import (
     InMemorySessionRepository,
     SessionService,
@@ -50,7 +51,7 @@ class _ExplodingRepository(InMemoryActivityLogRepository):
         raise RuntimeError("activity store is down")
 
 
-def _client(*, activity_repo=None, core_sot=None):
+def _client(*, activity_repo=None, core_sot=None, analysis_service=None):
     users = UserService(InMemoryUserRepository(), hasher=_FakeHasher())
     sessions = SessionService(InMemorySessionRepository(), ttl=timedelta(hours=1))
     users.create_user(username="alice", password="pw123")
@@ -58,6 +59,7 @@ def _client(*, activity_repo=None, core_sot=None):
     core = core_sot or CoreSotService(InMemoryCoreSotRepository())
     app = create_app(
         service=core, user_service=users, session_service=sessions,
+        analysis_service=analysis_service,
         activity_log_service=ActivityLogService(repo),
     )
     client = TestClient(app, base_url="https://testserver")
@@ -67,7 +69,8 @@ def _client(*, activity_repo=None, core_sot=None):
 
 class ActivityRecordingTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.client, self.repo, self.core_sot = _client()
+        self.analysis = AnalysisService(InMemoryAnalysisRepository())
+        self.client, self.repo, self.core_sot = _client(analysis_service=self.analysis)
 
     def _create_project(self, name: str = "첫 장편") -> str:
         return self.client.post("/projects", json={"name": name}).json()["id"]
@@ -123,15 +126,20 @@ class ActivityRecordingTest(unittest.TestCase):
             f"/projects/{project_id}/drafts",
             json={"title": "첫 장면", "chapter_id": chapter_id},
         ).json()["id"]
+        saved = self.core_sot.save_draft(
+            project_id=project_id, draft_id=draft_id, raw_text="본문", idempotency_key="save",
+        )
+        snapshot_id = saved.snapshot.id
+        job = self.analysis.create_job(
+            project_id=project_id, snapshot_id=snapshot_id,
+            idempotency_key=f"analyze:{snapshot_id}",
+        ).job
+        self.analysis.mark_job_running(project_id=project_id, job_id=job.id)
+        self.analysis.mark_job_succeeded(project_id=project_id, job_id=job.id)
         return project_id, draft_id
 
     def test_the_first_final_save_is_recorded(self) -> None:
-        """활동 로그 D1=ⓑ 의 **over-strict 짝** — 생략이 첫 요청까지 먹으면 안 된다.
-
-        `if not finalized.idempotent_replay:` 를 `if False:` 로(또는 `activity.record`
-        를 통째로) 바꾸면 여기가 재실패한다. 아래 replay 셀만 있으면 "아무것도 기록
-        안 함"이 전건 통과하므로 두 셀이 한 쌍이다.
-        """
+        """Record the first successful finalization, including reused analysis."""
         project_id, draft_id = self._finalizable_draft()
 
         response = self.client.post(
@@ -148,13 +156,8 @@ class ActivityRecordingTest(unittest.TestCase):
     def test_resending_the_same_final_save_key_leaves_no_second_row(self) -> None:
         """★ 활동 로그 D1=ⓑ(오너 2026-09-08, N3) — replay 는 행을 안 남긴다.
 
-        under-strict: `routers/drafts.py` 의 `if not finalized.idempotent_replay:`
-        분기를 벗기면(= 결함 재도입) 여기가 재실패한다. **전수 가드는 이 분기를 못
-        본다** — `activity/actions.py` 대조는 배선의 *존재*만 보므로 행위 셀이 따로
-        필요하다(브리프 §후속 고려).
-
         ★ 응답이 `idempotent_replay: true` 인 것을 함께 단정한다 — 그것이 아니면 이
-        셀은 "재전송이 409 로 막혔다"와 구분되지 않고, 그때는 분기를 벗겨도 초록이다.
+        셀은 "재전송이 409 로 막혔다"와 구분되지 않는다.
         """
         project_id, draft_id = self._finalizable_draft()
         first = self.client.post(
