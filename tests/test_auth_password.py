@@ -3,10 +3,7 @@ so those stay fast with a fake hasher)."""
 
 import unittest
 
-from services.application.app.auth.password import (
-    ARGON2_MEMORY_COST_KIB, ARGON2_PARALLELISM, ARGON2_TIME_COST,
-    Argon2PasswordHasher,
-)
+from services.application.app.auth.password import Argon2PasswordHasher
 from services.application.app.auth.users import InMemoryUserRepository, UserService
 
 
@@ -17,13 +14,9 @@ class Argon2PasswordHasherTest(unittest.TestCase):
     def test_hash_is_not_plaintext_and_is_argon2id(self) -> None:
         digest = self.hasher.hash("s3cret-pw")
         self.assertNotIn("s3cret-pw", digest)
-        # Locks the variant and explicit parameters: a library default drift fails here.
-        self.assertTrue(
-            digest.startswith(
-                f"$argon2id$v=19$m={ARGON2_MEMORY_COST_KIB},"
-                f"t={ARGON2_TIME_COST},p={ARGON2_PARALLELISM}$"
-            )
-        )
+        # Locks the variant and explicit parameters literally (not imported from
+        # the module under test) so lowering any constant fails this guard.
+        self.assertTrue(digest.startswith("$argon2id$v=19$m=65536,t=3,p=4$"))
 
     def test_verify_two_directional(self) -> None:
         digest = self.hasher.hash("s3cret-pw")
