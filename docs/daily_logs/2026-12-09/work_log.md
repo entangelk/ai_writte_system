@@ -78,3 +78,14 @@
 |---|---|---|---|
 | M8 | `if project.archived:` → `if False:` | [analysis.py](../../../services/application/app/routers/analysis.py#L310) | `ManualPromotionApiTest::test_promote_archived_project_returns_409_and_active_succeeds_two_directional` |
 | M9 | `if project.archived:` → `if True:` | [analysis.py](../../../services/application/app/routers/analysis.py#L310) | `ManualPromotionApiTest::test_promote_archived_project_returns_409_and_active_succeeds_two_directional` |
+
+## 인계
+
+- **커밋 현황**:
+  - `origin/main` 반영(`fa00cb9f` 포함): 세션 `512-bit + SHA3-512`(`b22d71dc`), `Argon2id` 파라미터 고정·자동 재해시(`e61a6c4b`, `4a6bb45a`), 작업 로그(`2847b06b`, `64d8999f`).
+  - 로컬 `main` 미푸시: `4d46b5e3`(보관 프로젝트 `promote` 409 가드 + `schema.d.ts` + `App.test.tsx` `waitFor`), `4d869d0a` 및 본 인계 문서 정리 커밋. 푸시는 오너가 진행한다.
+- **다음 작업자 시작점**:
+  1. 미수리 표 잔여 수선 후보: `GenerationPad.tsx`의 `retryable=False` 오류 시 "다시 시도" 버튼 정리, `/writing/generate` TIMEOUT `502→504` 통일([writing.py:469](../../../services/application/app/routers/writing.py#L469)), 응답 시각 4종 `naive datetime` 정규화.
+  2. `test-mongo` 기동 환경에서 전체 백엔드 전수(`python3 -m pytest -q`) 실행 시 오늘 추가된 테스트(+7 passed) 반영 기준선 갱신.
+  3. 로그인·작업장 스타일 리디자인 실기기 육안 피드백 반영 또는 실연재 코퍼스 후속 관찰.
+  4. 회원가입 확장(구글 OAuth + 개인 이메일 인증)은 현재 1인 사용 단계로 오너가 보류(추후 요청 시 결정 브리프부터 착수).
