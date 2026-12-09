@@ -2667,7 +2667,7 @@ class AnalysisErrorContractDeclarationTest(unittest.TestCase):
         ("/projects/{project_id}/analysis/jobs/{job_id}/apply", "post"):
             {"401", "403", "400", "404", "503"},
         ("/projects/{project_id}/analysis/candidates/{candidate_id}/promote",
-         "post"): {"401", "403", "404", "503"},
+         "post"): {"401", "403", "404", "409", "503"},
         ("/projects/{project_id}/analysis/candidates/{candidate_id}/confirm",
          "post"): {"401", "403", "404", "409", "503"},
         ("/projects/{project_id}/analysis/candidates/{candidate_id}/reject",

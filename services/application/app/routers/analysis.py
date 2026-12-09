@@ -295,7 +295,7 @@ def register_analysis(
 
     @app.post(
         "/projects/{project_id}/analysis/candidates/{candidate_id}/promote",
-        responses=_owned(_ERRORS_404),
+        responses=_owned(_ERRORS_404_409),
         dependencies=_REQUIRE_PROJECT_OWNER,
     )
     async def promote_candidate(
@@ -304,6 +304,12 @@ def register_analysis(
     ) -> dict[str, object]:
         try:
             _require_project_exists(project_id)
+            project = core_sot.get_project(project_id=project_id)
+        except NotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if project.archived:
+            raise HTTPException(status_code=409, detail="project is archived")
+        try:
             candidate = analysis.get_candidate(
                 project_id=project_id, candidate_id=candidate_id
             )

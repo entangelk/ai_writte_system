@@ -48,6 +48,9 @@ class TestClient:
     def post(self, path, **kwargs):
         return self._request("POST", path, **kwargs)
 
+    def delete(self, path, **kwargs):
+        return self._request("DELETE", path, **kwargs)
+
     def _request(self, method, path, **kwargs):
         async def send():
             transport = httpx.ASGITransport(app=self._app)
@@ -167,6 +170,28 @@ class ManualPromotionApiTest(unittest.TestCase):
             f"/projects/missing/analysis/candidates/{candidate.id}/promote"
         )
         self.assertEqual(response.status_code, 404)
+
+    def test_promote_archived_project_returns_409_and_active_succeeds_two_directional(self):
+        # under-strict: archived project must reject manual promote with 409 and write nothing.
+        client, analysis, project_id = _build()
+        candidate = _seed_candidate(analysis, project_id=project_id)
+        self.assertEqual(client.delete(f"/projects/{project_id}").status_code, 200)
+
+        blocked = client.post(
+            f"/projects/{project_id}/analysis/candidates/{candidate.id}/promote"
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(
+            client.get(f"/projects/{project_id}/memory").json()["memory"], []
+        )
+
+        # over-strict: an active (non-archived) project must still promote with 200.
+        active_client, active_analysis, active_project_id = _build()
+        active_candidate = _seed_candidate(active_analysis, project_id=active_project_id)
+        allowed = active_client.post(
+            f"/projects/{active_project_id}/analysis/candidates/{active_candidate.id}/promote"
+        )
+        self.assertEqual(allowed.status_code, 200)
 
 
 class AutoPromotionApiTest(unittest.TestCase):
