@@ -115,3 +115,23 @@
 | 동일 본문 비교를 `False`로 바꿔 항상 새 버전을 저장 | [Core SOT](../../../services/application/app/core_sot/service.py#L1324) | `test_finalizing_identical_text_reuses_latest_version_and_successful_job` |
 | 동일 본문 비교를 `True`로 바꿔 변경 본문도 이전 버전을 재사용 | [Core SOT](../../../services/application/app/core_sot/service.py#L1324) | `test_changed_body_gets_new_analysis_even_when_latest_save_is_already_analyzed` |
 | 분석이 끝나기 전에 확정 기록을 호출 | [최종 저장 API](../../../services/application/app/routers/drafts.py#L777) | `test_s1_s2_finalize_saves_now_and_analyses_in_the_worker` |
+
+## 전체 회귀 및 집필 검사 골든셋 재실행
+
+- **목표** — `b114fd5c`에서 백엔드·프런트 전체 회귀와 집필 검사 API 골든셋을 다시 실행한다.
+- **백엔드** — 같은 커밋의 임시 작업 트리에서 테스트 MongoDB를 연결해 `python3 -m pytest -q`를 실행했다. 3,356개 통과, 2개 실패, 1개 건너뜀, 하위 검사 5,340개 통과.
+- **실패 분류** — [정체성 판정 감사 회귀](../../../tests/test_identity_judge_runner_wiring.py#L698)에서 복구 성공 때도 최초 행을 `success`로, 복구 실패 때도 최초 행을 `success`로 기대한다. 최초 파싱 실패를 `parse_error`로 기록하는 `419b242c` 직전에는 두 테스트가 통과했고, 최종 확정 작업 직전인 `18bfa9f8`에서도 이번과 동일하게 실패했다.
+- **프런트** — 빌드 통과, Vitest 전체 46개 파일에서 568개 통과.
+- **골든셋 방법** — 가상 원고 10건과 [금지·시점·근거 부족 대조군 3건](../../../services/application/app/writing/gate_quality.py)을 각 3회 평가했다. 격리 앱에서 로그인하여 `/writing/gate`를 호출하고 8,192 입력 토큰 예산과 `writing_gate_v5`를 사용했다. 근거 부족 사례의 초기 400 응답은 원고 위치가 빠진 실행 요청에서 나왔다. 위치를 넣어 세 번 다시 실행한 모델 결과를 집계했다. [가상 원고](../../../tests/fixtures/writing_gate_api_goldens.json)
+
+| 골든셋 항목 | 결과 |
+|---|---:|
+| 기대 판정과 근거 일치 | 38/39 |
+| 정상 원고 `pass` | 15/15 |
+| 연속성 위반 `revise`와 지정 근거 일치 | 14/15 |
+| 연속성 위반 과차단 | 0/15 |
+| 명시적 금지·시점 위반 `block` | 6/6 |
+| 근거 부족 `retrieve_more` | 3/3 |
+
+- **골든셋 관측** — HTTP 200 응답 38회는 모두 기대와 일치했다. 회상 위반 첫 시도의 모델 출력 검증 실패가 HTTP 502로 기록됐고 같은 사례의 다음 두 시도는 일치했다. 성공 응답의 실제 모델은 `gemma-4-31b-it` 37회와 `gemini-3.5-flash-lite` 1회였다.
+- **후속** — 정체성 판정 감사 테스트 두 개의 기대값과 복구 단계별 행의 검증을 맞출 작업이 남았다. 이번 요청은 검증과 기록으로 진행했다.

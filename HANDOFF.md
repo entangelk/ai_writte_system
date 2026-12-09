@@ -229,7 +229,7 @@
 | 프론트가 `detail` 문자열로 분기(H3 위반) | 세 사건이 전부 502라 코드로 구분 불가. 닫으려면 H3 개정 또는 상태코드 분리 | [`client.ts:1088`](frontend/src/api/client.ts#L1088) |
 | `/writing/generate` 만 provider TIMEOUT을 502로(나머지는 504) | 선언 surface와 잠긴 셀을 함께 바꿔야 함 | [`writing.py:469`](services/application/app/routers/writing.py#L469) |
 | 결정적 `provider_error` 에도 "다시 시도" 버튼 | 게이트웨이의 `retryable=False` 가 화면까지 안 온다 | `GenerationPad.tsx` |
-| `llm_call_audits` 로 "출력이 잘렸다"를 못 본다 | ~~미구현~~ **닫혔다(2026-12-08, SoT v1.9.20)** — `finish_reason`·`repair_attempt`·`repair_parent_call_id`와 `length_repair_*` KPI 집계가 추가됐다 | [`observability/llm_call_audit.py`](services/application/app/observability/llm_call_audit.py) |
+| 구조화 출력 복구 감사 | 최초 파싱 실패는 `parse_error`로 기록한다. 정체성 판정의 감사 회귀 2개가 이전 `success` 기대값을 쓰고 있어 전수에서 실패한다. | [감사 저장](services/application/app/observability/llm_call_audit.py) · [감사 회귀](tests/test_identity_judge_runner_wiring.py#L698) |
 | 무순위 폴백은 관련도를 모른다 | 벡터·렉시컬 다리가 **둘 다 없는** 구성에서 `MongoDirect*MemoryRetriever` 가 `query` 를 무시하고 저장 순서 앞 8개를 자른다 — 정본이 상한을 넘으면 **오래된 것만 영원히 실린다**. 2026-09-09 에 **경고로 드러냈을 뿐 고친 것이 아니다**(`"… is unranked (mongo-direct backend)"` 가 뜨면 그 구성이라는 뜻) | [`context_search/service.py`](services/application/app/context_search/service.py) |
 | 자료(source) 원문 길이 상한 없음 | `analysis_extract` 가 `snapshot.raw_text` 를 **통째로** 싣는다 — 검색 조각 예산의 보호를 안 받는 유일한 LLM 경로 | [`extractor.py`](services/application/app/analysis/extractor.py) |
 | **유예 중 쓰기 차단에 고지가 없다**(2026-09-12 Slice 5 가 발견) | 탈퇴 유예 중에는 일반 쓰기·유료 경로가 **403** 인데 약관도 방침도 그 말을 하지 않는다(약관 제8조 3항은 *취소할 수 있다* 까지만). 탈퇴를 신청한 회원은 **고지 없이 저장이 막히는 것**을 만난다. **조항 문언은 오너 몫**이라 구현자가 쓰지 않았고, 대조표에 `미기재` 행으로 세워 다음 약관 편집에 보이게 했다 — 닫으려면 오너가 문장을 주거나 *"안 적는다"* 를 고른다 | [`docs/legal/README.md`](docs/legal/README.md) 문장형 표 |
