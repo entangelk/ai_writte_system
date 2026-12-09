@@ -43,4 +43,21 @@
 ## Next steps
 
 - 배포 반영 시 `application`·`admin` 이미지 재빌드 후 재기동(기존 `SHA-256` 세션은 7일 만료 전까지 자동 호환되며, 7일 경과 후 `hash_token_legacy_sha256` 폴백은 원하면 제거 가능).
-- `test-mongo` 기동 환경에서 전체 백엔드 전수(`python3 -m pytest -q`)를 실행할 때 본 슬라이스의 신규 테스트(+4 passed) 반영분을 함께 계측한다.
+- `test-mongo` 기동 환경에서 전체 백엔드 전수(`python3 -m pytest -q`)를 실행할 때 본 슬라이스의 신규 테스트(+6 passed) 반영분을 함께 계측한다.
+
+## Argon2id 파라미터 명시 고정 및 로그인 자동 재해시 보강 (`e61a6c4b`, `4a6bb45a`)
+
+- **오너 결정**: 향후 구글 OAuth + 개인 이메일 인증 확장을 감안해 `pyca/cryptography`(`ML-KEM-768`·`ML-DSA-65`)의 선제 도입은 보류하고, 일반 회원 증가 전에 `Argon2id` 파라미터 명시 고정과 로그인 시 자동 재해시 경로를 먼저 보강하기로 했다.
+- **구현**:
+  - [password.py](../../../services/application/app/auth/password.py): `ARGON2_TIME_COST = 3`, `ARGON2_MEMORY_COST_KIB = 65536`(64 MiB), `ARGON2_PARALLELISM = 4`, `ARGON2_HASH_LEN = 32`, `ARGON2_SALT_LEN = 16`을 명시 고정하고 `needs_rehash()`(`check_needs_rehash`)를 추가했다.
+  - [users.py](../../../services/application/app/auth/users.py): `authenticate()` 성공 시 `user.status == USER_STATUS_ACTIVE and not user.must_change_password`인 정상 활성 계정에 한해 `needs_rehash()`가 참이면 `set_password()`로 원자적 재해시하도록 배선했다(1회용 강제 변경 계정의 `must_change_password=True` 보호).
+  - [test_auth_password.py](../../../tests/test_auth_password.py): 리터럴 파라미터 문자열(`$argon2id$v=19$m=65536,t=3,p=4$`) 핀, `needs_rehash` 양방향 가드, `authenticate` 자동 재해시 및 `must_change_password` 보존 가드(`AuthenticateAutoRehashTest`)를 추가했다.
+- **검증**:
+  - `tests/test_auth_password.py`, `tests/test_auth_users.py`, `tests/test_typecheck.py`: **85 passed / 3 subtests passed**.
+  - 3종 뮤테이션 검증(초기 M5에서 모듈 상수를 import해 단정한 동어반복 결함을 발견 → 리터럴 핀 `4a6bb45a`으로 교정 후 재실패 확인, 모두 원복 후 `git diff --stat` clean):
+
+| ID | 변이 | 위치 | 실패한 테스트 |
+|---|---|---|---|
+| M5 | `ARGON2_TIME_COST = 3` → `1` | [password.py](../../../services/application/app/auth/password.py#L20) | `Argon2PasswordHasherTest::test_hash_is_not_plaintext_and_is_argon2id` |
+| M6 | `needs_rehash`가 항상 `False` 반환 | [password.py](../../../services/application/app/auth/password.py#L62) | `Argon2PasswordHasherTest::test_needs_rehash_two_directional` |
+| M7 | `authenticate()`의 `and not user.must_change_password` 제거 | [users.py](../../../services/application/app/auth/users.py#L620) | `AuthenticateAutoRehashTest::test_authenticate_rehashes_weaker_active_user_without_breaking_forced_change` |
